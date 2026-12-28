@@ -1,0 +1,92 @@
+# Coder 中文指南
+
+[English](README.md) · [实现与数据流](docs/architecture.md) · [采样格式](docs/profiles.md) · [验证和贡献](CONTRIBUTING.md)
+
+Coder 把终端和图形工作台接在同一套 OpenCode 会话上。你可以先用性能采样缩小阅读范围，点开具体行，再和模型讨论是否值得改。默认从只读讨论开始。
+
+## 一次完整的使用流程
+
+1. 在项目根目录运行 `coder gui`。也可以点左上角的项目名，换到另一个本机目录。
+2. 打开右边的“热点”，点“分析项目”。有采样就选文件。没有采样可以先做静态筛查。小项目可以把行数设为 200。
+3. 选 0.1% 或 1% 的阅读预算。点候选函数检查文件、行号、采样窗口和未覆盖的部分。有配对微基准时，先看它对应的输入和输出差异。
+4. 点“讨论此处”，改好问题后发送。比如 `/focus 1 哪个条件必须保持？给一个最小反例。`
+5. 在“文件”里点文件名，点行号并按住 Shift 选择多行，再点“引用到对话”。引用带有版本信息，文件改变后需要重新选择。
+6. 结论明确后再切到 Build。预览差异，决定是否允许这次写入。运行测试会另外请求确认。只有看到真实的退出码和测试输出，才算完成验证。
+7. 在同一目录执行 `coder sessions`，用 `coder resume` 接着聊。图形端点左侧的会话标题可以打开终端里的历史记录。换界面之前先让上一轮执行结束。
+
+![脚本化测试模型请求纠正单行实现，OpenCode 等待确认](docs/review.png)
+
+### 阅读预算怎样解释
+
+默认按物理源码行数和具名函数数量同时限额，两个上限都向下取整。完整函数超出限额时不会截断。嵌套函数共享的源码行只计一次。默认最多列 12 项。小仓库可能一个函数也装不下，可改用 `--lines 200`。
+
+**0.1% 表示你愿意读多少代码。** 它不能保证找全瓶颈。采样只能说明这次负载下观察到了什么。缓存、并发、硬件、编译参数和数值容差都可能改变优化选择。只有静态信号时，界面明确标记“待测”。详见[采样格式与证据边界](docs/profiles.md)。
+
+## 安装
+
+Windows x64 需要 Node.js 22 以上、npm、Git 和浏览器。解压源码后，在该目录的 PowerShell 中运行
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1
+coder setup
+```
+
+安装在当前用户的 `.local` 目录。安装器优先复用已配置的 OpenCode，否则会下载并校验 Windows x64 版 2.6.7。可以传 `-EnginePath D:\tools\opencode.exe` 显式指定。新终端会读取更新后的 PATH。
+
+桌面和开始菜单中的 **Coder** 打开最近项目的图形工作台，**Coder CLI** 打开终端。首次使用时，在设置里填写模型服务的 Base URL、API Key、模型 ID 和真实上下文长度。服务应支持 OpenAI Chat Completions、流式响应与工具调用。地址通常以 `/v1` 结尾，去掉 `/chat/completions`。
+
+Windows 下会把填写的密钥用当前用户的 DPAPI 加密。更换模型或地址后需要重新填写。若使用无认证的本机服务，可以留空。其他平台可用 `CODER_API_URL` 与 `CODER_API_KEY` 环境变量，地址要与图形界面一致。选择外部模型服务时，提示、引用代码和工具结果可能离开本机。
+
+如果原来已有名为 `coder` 的工具，安装器会停止。可在源码目录直接使用以下方式，保留原命令。
+
+```powershell
+npm ci --ignore-scripts
+$env:CODER_ENGINE = 'D:\tools\opencode.exe'
+node bin/coder.cjs setup
+node bin/coder.cjs gui D:\projects\example
+```
+
+## 常用命令
+
+| 命令 | 用途 |
+| --- | --- |
+| `coder` 或 `coder D:\projects\repo` | 打开 OpenCode 终端 |
+| `coder gui` 或 `coder gui --last` | 打开当前目录或最近项目 |
+| `coder gui --no-open` | 在前台提供本机网页，私密链接仅供本机浏览器使用，Ctrl+C 关闭 |
+| `coder doctor` | 核对引擎、ACP 版本和当前项目的会话。自定义服务需另用 `ask` 实测 |
+| `coder setup` | 更换连接 |
+| `coder ask "用户请求经过哪些函数？"` | 只读问答 |
+| `coder review "检查边界和遗漏的测试"` | 只读审阅 |
+| `coder sessions`、`coder resume ses_…` | 列出、恢复会话 |
+| `coder sample` | 对随包示例做三轮本机 V8 采样，不运行用户项目 |
+| `coder focus demo show 1` | 查看本机示例的第一项 |
+| `coder focus demo chat` | 在示例目录打开终端 |
+| `coder focus --profile cpu.cpuprofile` | 导入真实 CPU 采样 |
+| `coder focus --static` | 刷新静态线索，会替换该项目的最新报告 |
+| `coder focus show 1`、`coder focus decisions` | 查看证据、时间和数值差异 |
+| `coder focus ask 1 "这个优化会改变什么？"` | 带候选证据只读提问 |
+| `coder focus open` | 打开离线 HTML 报告 |
+| `coder focus help` | 查看完整选项 |
+
+图形端可以按 Ctrl+K 打开命令面板，Ctrl+I 新建会话，Enter 发送，Shift+Enter 换行。输入 `@` 引用源码。输入 `/hotpath` 追踪路径、`/compare` 比较方案、`/measure` 设计实验、`/recheck` 复核判断。`/focus 1` 使用已有报告。终端的 `/focus` 在进入项目时加载，源码变更后请重新分析并重开终端。
+
+## 人工控制和局限
+
+- Discuss 限制为只读文件、搜索和列目录。Build 可以提议修改或运行命令。GUI 仅提供本次允许和拒绝。终端沿用 OpenCode 原生权限窗口。若只想放行一步，选择仅本次允许。
+- 审批后的命令使用当前系统账户的权限。检查命令、工作目录和参数。关掉窗口或停止生成不会撤销已经执行的操作。
+- “改动”展示 Git 根目录中的文本差异。GUI 能撤回当前窗口中最近 15 次可核对的已有文件修改。撤回前需要再次确认，文件后来被改过就停止。新建文件、终端操作以及外部程序的副作用需要单独处理。
+- 浏览器端显示项目内 2 MiB 以内的 UTF-8 文件，最多同时引用 5 段，每段 120 行，合计约 8500 个字符。真实输入还受模型上下文限制。
+- 会话、报告和设置保存在本机。报告可能含路径、函数名和代码片段。请勿直接公开这些文件或窗口链接。Coder 不用模型回答替代编译、单测或性能测量。
+
+## 更新与卸载
+
+重新运行安装器会创建新的版本目录并切换入口。没有修改过的旧版本会留在本机。先关闭工作窗口再更新。若曾手工改动启动器，安装器会保留该文件并停止。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Uninstall.ps1 -WhatIf
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Uninstall.ps1
+```
+
+卸载脚本只移除登记过且摘要仍一致的启动器和快捷方式。保留源文件、已装版本、连接、历史和采样。自定义安装目录要传入与安装时相同的 `-Prefix`。
+
+本项目与 [OpenCode](https://github.com/anomalyco/opencode) 团队及 [Coder 云开发平台](https://github.com/coder/coder) 各自独立。采用 [MIT](LICENSE)，依赖见[第三方说明](THIRD_PARTY.md)。

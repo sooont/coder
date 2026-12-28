@@ -1,0 +1,42 @@
+# Architecture and review guide
+
+## One turn
+
+```text
+coder <project>       -> OpenCode terminal, private server
+coder gui <project>   -> loopback GUI -> Coder session controller
+                                         -> child process: opencode acp
+                             shared project + profile -> same session store
+OpenCode -> Chat Completions endpoint -> requested tool -> approval -> result -> next turn
+```
+
+The language model suggests the next step. OpenCode owns the tool loop and persists sessions. Coder chooses the active project, prepares the provider environment and adds repository evidence. A model can give a plausible answer even if a tool fails. Inspect the actual tool entry, diff and exit status.
+
+The GUI implements a subset of [ACP v1](https://opencode.ai/docs/cli/acp/) over newline-delimited JSON-RPC. It uses `initialize`, `session/list`, `session/new`, `session/load`, `session/set_mode`, `session/set_config_option`, `session/prompt` and `session/cancel`. The OpenCode process performs reads and edits. The GUI renders text, tool status, diffs, approval requests, context use and plans. It does not display private reasoning streams. Switching from one interface to another works through saved sessions. Avoid simultaneous turns in the same session or concurrent writers to the same file.
+
+## Where to start reading
+
+| Question | Source |
+| --- | --- |
+| Which process does each command launch? | [CLI dispatch](../bin/coder.cjs) |
+| Which endpoint, identity and permissions apply? | [Profile selection](../lib/profile.cjs) and [key handling](../lib/vault.cjs) |
+| How do ACP events and requests work? | [Transport](../lib/acp.cjs) and [session state](../lib/bench.cjs) |
+| What can an approved operation change? | [Workspace checks and undo](../lib/workspace.cjs) |
+| How is a sampling weight assigned? | [Profile import](../lib/focus/profiles.cjs), [index](../lib/focus/indexer.cjs), [ranking](../lib/focus/rank.cjs) |
+| Why is a source line interesting? | [Evidence](../lib/focus/evidence.cjs) and [paired trials](../lib/focus/trials.cjs) |
+| What does the local browser receive? | [Window host](../lib/server.cjs), [GUI](../web/app.js), [rendering](../web/render.js) |
+
+## Data boundaries
+
+* The normal Windows install uses `%USERPROFILE%\.local\share\coder`. `installed.json` selects the installed version. `settings.json` stores connection metadata, encrypted Windows credentials and recent project names. A configured existing profile can use a separate data directory. `CODER_HOME` overrides the data root for a source checkout.
+* Custom connections use a separate OpenCode profile keyed by normalized Base URL and model ID. Windows DPAPI ciphertext is bound to that connection and the current user. The credential helper passes the selected key to OpenCode over a pipe. Switching to a different URL or model does not reuse a saved key. When using `CODER_API_KEY` and `CODER_API_URL`, environment variables may be inherited by child processes. Use only trusted projects, providers and commands.
+* The window host binds only to `127.0.0.1` on an ephemeral port. Its initial URL fragment bootstraps a random window token. The frontend removes the fragment, stores the token in session storage and attaches it to API calls. API requests check the Host, Origin, token and content type. Never forward this port or publish the link. A normal GUI host exits after the window has been inactive for a grace period. `--no-open` stays in the foreground until stopped.
+* Project files and profiles can contain secrets. File browsing rejects common private paths and linked targets. A profile analyzer runs locally. Model requests can transmit user text, selected snippets, file paths, tool output, model context and conversation history to the selected service. A filename filter cannot identify arbitrary secrets embedded in code.
+* The GUI checks the proposed old content before an edit and offers one-time decisions only. The original terminal uses its own permission dialogs. Approval gives a command the same account privileges as a local program. It can change files, reach the network and affect processes outside the project. No OS-level sandbox is provided.
+* GUI undo is an in-memory journal of up to 15 existing-file changes. Restore requires a fresh reverse preview and a matching current digest. It cannot rewind shell commands, newly created files, arbitrary external changes or actions in another application. Use Git or a backup for durable recovery.
+* Source verification uses normalized content hashes. A report does not become current merely because its directory name matches. The GUI revalidates before a `/focus` prompt. The terminal loads an evidence snapshot on startup. Reopen the terminal after rebuilding a changed project report.
+* Large window counts, partial symbolization and overlapping GPU activity are reported explicitly. A measured share is an observation about the trace. Gate an optimization on correctness and a separate end-to-end measurement.
+
+## Related work
+
+[OpenCode](https://github.com/anomalyco/opencode) supplies an open source agent and terminal. [OpenChamber](https://github.com/openchamber/openchamber) is an alternative graphical client for OpenCode. [InferenceKit](https://github.com/KittenML/inferencekit) offers an OpenCode integration for inference profiling and optimization. [Coz](https://github.com/plasma-umass/coz) uses causal profiling to estimate how speeding up native code could affect progress. Coder's ranking uses observed self weights and explicit review budgets. It does not perform causal profiling.

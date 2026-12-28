@@ -1,0 +1,35 @@
+{
+  "name": "coder-workbench",
+  "version": "0.1.0",
+  "description": "Local coding workbench with shared terminal and graphical sessions, reviewable changes and profile-guided code inspection",
+  "license": "MIT",
+  "bin": {
+    "coder": "bin/coder.cjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "web",
+    "assets",
+    "examples",
+    "docs",
+    "CONTRIBUTING.md",
+    "LICENSE",
+    "THIRD_PARTY.md",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "scripts": {
+    "start": "node bin/coder.cjs gui",
+    "cli": "node bin/coder.cjs",
+    "test": "node --test tests/*.test.cjs",
+    "test:ui": "node tests/browser.cjs"
+  },
+  "dependencies": {
+    "@vscode/tree-sitter-wasm": "0.3.1",
+    "diff": "10.0.1"
+  }
+}

@@ -1,0 +1,1741 @@
+'use strict'
+;(() => {
+  const { icon, esc, md, diff, syntax, basename, number, pct } = UI
+  const $ = (id) => document.getElementById(id)
+  const $$ = (s, p = document) => [...p.querySelectorAll(s)]
+  let session,
+    settings,
+    project = null,
+    hot = null,
+    tab = 'files',
+    sessionId = '',
+    generation = 0
+  let mode = 'discuss',
+    refs = [],
+    source = null,
+    editing = false,
+    proposal = null,
+    budget = 0,
+    scanBusy = false
+  let errorFocus = '',
+    focusLoading = false,
+    focusSeq = 0,
+    treeSeq = 0,
+    searchIndex = 0,
+    lastMenu = -1
+  let holdIntro = '',
+    lastUsage = '',
+    toastTimer,
+    queryTimer,
+    stopped = false,
+    isSending = false
+  const root = $('workbench'),
+    dialog = $('dialog')
+  const fragment = location.hash.slice(1).split('!')
+  const token = fragment[0] || sessionStorage.getItem('coder-window') || ''
+  if (fragment[0]) {
+    sessionStorage.setItem('coder-window', token)
+    history.replaceState(null, '', location.pathname)
+  }
+  const attr = (key, text) => ' data-' + key + '="' + esc(text) + '"'
+  const logo = '<img src="/coder.svg" width="20" height="20" alt="">'
+  const badge = (id, text) => '<span class="badge ' + id + '">' + esc(text) + '</span>'
+  const pathLabel = (rel, line) =>
+    esc(basename(rel)) + (line ? ' <span class="loc">:' + Number(line) + '</span>' : '')
+  const join = (arr, render) => arr.map(render).join('')
+  const hint = (message, k = 'info') =>
+    '<p class="hint">' + icon(k, 15) + '<span>' + esc(message) + '</span></p>'
+  const smallScreen = () => innerWidth <= 1080
+  const action = (act, text, k = '', cls = 'btn', attributes = '') =>
+    '<button type="button" class="' +
+    cls +
+    '" data-act="' +
+    act +
+    '"' +
+    attributes +
+    '>' +
+    (k ? icon(k, 15) : '') +
+    esc(text) +
+    '</button>'
+  function note(message) {
+    $('toast').textContent = message
+    $('toast').hidden = false
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => {
+      $('toast').hidden = true
+    }, 3600)
+  }
+  function fault(e) {
+    const target = $('modalError')
+    if (dialog.open && target) {
+      target.hidden = false
+      target.textContent = e.message
+    } else note(e.message)
+  }
+  async function rpc(name, args = {}) {
+    const res = await fetch('/api/' + name, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-coder-session': token },
+      body: JSON.stringify({ generation, ...args }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || '操作失败。')
+    return data.result
+  }
+  async function poll() {
+    let missed = 0
+    while (!stopped) {
+      try {
+        const next = await rpc('poll', { revision: session.revision })
+        missed = 0
+        if (next.root) update(next)
+        await new Promise((resolve) => setTimeout(resolve, next.busy ? 65 : 180))
+      } catch {
+        if (++missed > 3) {
+          $('notice').textContent = '窗口连接已断开。请运行 coder gui 重新连接。'
+          $('notice').hidden = false
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1800))
+      }
+    }
+  }
+  function welcome() {
+    const top = hot?.budgets[0]?.selected[0]
+    const hash = [mode, top?.symbol, project?.total, settings?.ready, session.root, !!errorFocus].join(':')
+    if (holdIntro === hash) return
+    holdIntro = hash
+    const cards = settings?.ready
+      ? [
+          top
+            ? [
+                'activity',
+                '拆解 ' + top.symbol,
+                hot.observed ? '从采样证据里找一个需要判断的取舍' : '静态候选，先讨论如何验证',
+                '/focus ' + top.number + ' 这段代码最值得人工判断的是什么？',
+              ]
+            : [
+                'layers',
+                '理解项目结构',
+                '找到入口、主要模块和关键调用链',
+                '先查阅这个仓库。用具体文件和行号解释项目入口、模块边界和核心调用链。',
+              ],
+          ['code', '追踪执行路径', '逐步核对实现细节和性能开销', '/hotpath '],
+          project?.total
+            ? ['git', '检查工作区改动', project.total + ' 个文件有变化，讨论潜在回归', 'REVIEW']
+            : ['target', '设计一次对照实验', '明确正确性边界、基线和测量方法', '/measure '],
+        ]
+      : [
+          ['settings', '接入你的模型', '填写 OpenAI 兼容的 API 地址和模型名', 'SETUP'],
+          ['activity', '先分析本地代码', '无需模型即可生成候选清单', 'SCAN'],
+        ]
+    $('intro').innerHTML =
+      '<div class="welcome">' +
+      '<div class="hero-mark"><img src="/coder.svg" width="44" height="44" alt=""></div>' +
+      '<h1>' +
+      (settings?.ready ? '想从哪里开始？' : '打开你的代码工作台') +
+      '</h1>' +
+      '<p class="subtitle">' +
+      (mode === 'build'
+        ? '修改文件和执行命令前，我会请你确认。'
+        : '一起读代码、看证据，讨论值得动手的地方。') +
+      '</p>' +
+      '<div class="starters">' +
+      join(
+        cards,
+        ([k, t, d, p]) =>
+          '<button data-act="starter"' +
+          attr('prompt', p) +
+          '><span class="starter-icon ' +
+          k +
+          '">' +
+          icon(k, 18) +
+          '</span><span class="stack"><strong>' +
+          esc(t) +
+          '</strong><small>' +
+          esc(d) +
+          '</small></span>' +
+          icon('arrow', 16) +
+          '</button>'
+      ) +
+      '</div></div>'
+  }
+  function sidebar() {
+    const q = $('query').value.trim().toLowerCase()
+    const list = session.history.filter((r) => r.title.toLowerCase().includes(q))
+    const age = (stamp) => {
+      if (!stamp) return ''
+      const date = new Date(stamp),
+        today = new Date()
+      const ago = Math.floor((+today - +date) / 60000)
+      if (ago < 1) return '刚刚'
+      if (ago < 60) return ago + ' 分钟'
+      if (date.toDateString() === today.toDateString())
+        return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+      return date.getMonth() + 1 + '/' + date.getDate()
+    }
+    const html = join(
+      list,
+      (row) =>
+        '<button data-act="load"' +
+        attr('id', row.id) +
+        ' class="history-row ' +
+        (row.id === session.id ? 'current' : '') +
+        '" title="' +
+        esc(row.title) +
+        '">' +
+        icon('chat', 14) +
+        '<span>' +
+        esc(row.title) +
+        '</span><time>' +
+        age(row.updated) +
+        '</time></button>'
+    )
+    const empty = q ? '没有匹配的会话' : '会话会保存在本机'
+    const found = html || '<div class="muted blank">' + empty + '</div>'
+    if ($('history').innerHTML !== found) $('history').innerHTML = found
+    $('session-title').textContent =
+      session.history.find((h) => h.id === session.id)?.title ||
+      session.items.find((i) => i.type === 'user')?.text?.slice(0, 55) ||
+      '新会话'
+    $('model-label').textContent = settings.label
+    $('service').innerHTML =
+      '<span class="dot ' +
+      (session.agent ? 'live' : '') +
+      '"></span>' +
+      (session.agent ? 'OpenCode ' + esc(session.agent) : settings.ready ? '正在连接引擎' : '需要设置')
+    $('project-name').textContent = $('crumb').textContent = session.name
+    $('project').title = session.root
+    document.title = session.name + ' · Coder'
+  }
+  function tool(i) {
+    const type = i.name || i.kind || 'tool'
+    const name =
+      {
+        read: '读取',
+        edit: '修改',
+        write: '写入',
+        shell: '执行',
+        execute: '执行',
+        grep: '检索',
+        glob: '查找',
+      }[type] || type
+    const status =
+      i.approval === 'rejected'
+        ? '已拒绝'
+        : i.status === 'completed'
+          ? '完成'
+          : i.status === 'failed'
+            ? '失败'
+            : i.status === 'pending'
+              ? '等待'
+              : '进行中'
+    const label = i.input || i.rel || i.title || type
+    const content =
+      (i.input ? '<pre>' + esc(i.input) + '</pre>' : '') +
+      (i.patches?.map((f) => diff(f.diff)).join('') || '') +
+      (i.output ? '<pre>' + esc(i.output) + '</pre>' : '') +
+      (i.rel ? action('source', '查看 ' + basename(i.rel), 'file', 'text-btn', attr('rel', i.rel)) : '')
+    return (
+      '<details class="tool"><summary>' +
+      icon('right', 14) +
+      icon(i.kind === 'execute' ? 'terminal' : i.kind === 'edit' ? 'edit' : 'file', 15) +
+      '<span class="tool-kind">' +
+      esc(name) +
+      '</span><code>' +
+      esc(label) +
+      '</code><span class="end ' +
+      (i.status === 'failed' ? 'red' : '') +
+      '">' +
+      esc(status) +
+      (Number.isInteger(i.exit) ? ' · ' + i.exit : '') +
+      '</span></summary><div>' +
+      content +
+      '</div></details>'
+    )
+  }
+  function drawItem(item) {
+    if (item.type === 'tool') return tool(item)
+    if (item.type === 'note')
+      return '<div class="message-note">' + icon('info', 15) + '<span>' + esc(item.text) + '</span></div>'
+    if (item.type === 'plan')
+      return join(
+        item.entries || [],
+        (e) =>
+          '<div class="message-note">' +
+          icon(e.status === 'completed' ? 'check' : 'clock') +
+          esc(e.content) +
+          '</div>'
+      )
+    const user = item.type === 'user'
+    const links = join(item.refs || [], (r) =>
+      action(
+        'source',
+        basename(r.rel) + ':' + r.start + '–' + r.end,
+        'file',
+        'chip',
+        attr('rel', r.rel) + attr('line', r.start)
+      )
+    )
+    const context = item.expanded
+      ? '<details class="attached"><summary>查看附带的源码与证据</summary><pre>' +
+        esc(item.expanded) +
+        '</pre></details>'
+      : ''
+    return (
+      '<article class="' +
+      (user ? 'human' : 'bot') +
+      '"><header>' +
+      (user ? '<span class="user-icon">你</span>' : logo + '<strong>Coder</strong>') +
+      action('copy-turn', '', 'copy', 'icon end', attr('id', item.id) + ' title="复制消息"') +
+      '</header><div class="prose">' +
+      (user ? '<span class="usertext">' + esc(item.text) + '</span>' : md(item.text)) +
+      '</div>' +
+      links +
+      context +
+      '</article>'
+    )
+  }
+  function messages(reset) {
+    const list = $('messages'),
+      scroller = $('conversation')
+    const bottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 115
+    const newItems = session.items
+    $('intro').hidden = Boolean(newItems.length || session.busy)
+    if (!$('intro').hidden) welcome()
+    if (reset) list.replaceChildren()
+    for (let idx = 0; idx < newItems.length; idx++) {
+      const item = newItems[idx]
+      let el = list.children[idx]
+      if (!el) {
+        el = document.createElement('div')
+        list.append(el)
+      }
+      const cache = JSON.stringify(item)
+      if (el.cache === cache) continue
+      const wasOpen = el.querySelector('details')?.open
+      el.innerHTML = drawItem(item)
+      el.cache = cache
+      if (wasOpen && el.querySelector('details')) el.querySelector('details').open = true
+    }
+    while (list.children.length > newItems.length) list.lastElementChild.remove()
+    $('pulse').hidden = !session.busy
+    $('pulse').innerHTML =
+      '<span class="spin"></span>' +
+      ({
+        loading: '恢复会话',
+        connecting: '准备上下文',
+        working: session.approval ? '等待确认' : '正在处理',
+        stopping: '正在停止',
+      }[session.busy] || '')
+    $('fail').hidden = !session.error
+    $('fail').innerHTML = hint(session.error, 'alert') + action('retry', '重新编辑问题', 'undo', 'text-btn')
+    if (bottom || reset || (newItems.at(-1)?.type === 'user' && session.busy))
+      scroller.scrollTop = scroller.scrollHeight
+  }
+  function approval() {
+    const req = session.approval,
+      out = $('approval')
+    out.hidden = !req
+    if (!req) {
+      out.innerHTML = ''
+      out.request = null
+      return
+    }
+    if (out.request === req.id) return
+    out.request = req.id
+    const execute = req.kind === 'execute'
+    const preview = execute
+      ? '<b>' +
+        esc(req.description || '终端命令') +
+        '</b><code class="cwd">' +
+        esc(req.cwd) +
+        '</code><pre class="command">' +
+        esc(req.command) +
+        '</pre>'
+      : join(
+          req.files,
+          (f) => '<strong>' + esc(f.rel) + (f.create ? ' · 新文件' : '') + '</strong>' + diff(f.diff)
+        )
+    out.innerHTML =
+      '<header>' +
+      icon('shield', 18) +
+      '<strong>' +
+      (execute ? '允许运行此命令？' : '允许修改以下文件？') +
+      '</strong><span class="end">仅本次' +
+      (req.count > 1 ? ' · 还有 ' + (req.count - 1) + ' 项' : '') +
+      '</span></header>' +
+      '<div class="preview">' +
+      preview +
+      '</div><footer><span>' +
+      (execute ? '命令以你的系统权限运行，请核对全部参数。' : '确认后将直接写入工作区。') +
+      '</span>' +
+      action('reject', '拒绝', '', 'btn', attr('id', req.id)) +
+      action('allow', '允许一次', 'check', 'btn primary', attr('id', req.id)) +
+      '</footer>'
+    if (dialog.open && !editing) dialog.close()
+  }
+  function update(next) {
+    if (!next?.root || (session && next.revision < session.revision)) return
+    const prevBusy = session?.busy
+    const pane = $('conversation')
+    const follow = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 115
+    const reset = !session || next.generation !== generation || sessionId !== next.id
+    session = next
+    sessionId = next.id
+    generation = next.generation
+    if (reset) holdIntro = ''
+    const warning = session.notice || settings.warning
+    $('notice').hidden = !warning
+    $('notice').textContent = warning || ''
+    sidebar()
+    approval()
+    messages(reset)
+    compose()
+    if (follow && next.approval) pane.scrollTop = pane.scrollHeight
+    if (prevBusy && !next.busy) {
+      refreshRepo().catch(fault)
+      if (tab === 'files' && mode === 'build') files().catch(fault)
+      if (
+        hot &&
+        mode === 'build' &&
+        next.items.some((i) => i.type === 'tool' && ['edit', 'execute'].includes(i.kind))
+      )
+        loadFocus().catch(fault)
+    }
+  }
+  function setMode(next) {
+    if (session.busy) return
+    mode = next
+    compose()
+    welcome()
+  }
+  function compose() {
+    const busy = Boolean(session.busy)
+    for (const k of ['discuss', 'build']) {
+      $(k).setAttribute('aria-pressed', String(k === mode))
+      $(k).disabled = busy
+    }
+    $('mode-note').innerHTML =
+      icon(mode === 'build' ? 'shield' : 'lock', 13) + (mode === 'build' ? '逐项确认' : '只读讨论')
+    $('prompt').placeholder =
+      mode === 'discuss' ? '讨论实现、定位瓶颈，或输入 / 查看命令' : '描述要修改的代码或要运行的测试'
+    $('send').classList.toggle('stop', busy)
+    $('send').innerHTML = icon(busy ? 'stop' : 'up', 18)
+    $('send').setAttribute('aria-label', ($('send').title = busy ? '停止' : '发送'))
+    $('send').disabled =
+      session.busy === 'loading' || session.busy === 'stopping' || (!busy && !$('prompt').value.trim())
+    $('refs').hidden = !refs.length
+    $('refs').innerHTML = join(refs, (r, i) =>
+      action('unref', basename(r.rel) + ':' + r.start + '–' + r.end, 'close', 'chip', attr('index', i))
+    )
+    const effort =
+      settings.kind === 'existing'
+        ? session.efforts?.length
+          ? session.efforts
+          : ['low', 'default', 'check']
+        : []
+    const sig = effort.join(',')
+    if (sig !== lastUsage) {
+      lastUsage = sig
+      $('effort').innerHTML = join(
+        effort,
+        (k) =>
+          '<option value="' +
+          esc(k) +
+          '">' +
+          esc({ default: '标准', check: '复核', low: '快速', medium: '中等', high: '深入' }[k] || k) +
+          '</option>'
+      )
+    }
+    $('effort-label').hidden = !effort.length
+    $('effort').disabled = busy
+    $('usage').textContent = session.usage?.size
+      ? '上下文 ' + number(session.usage.used) + ' / ' + number(session.usage.size)
+      : ''
+  }
+  function enter(text = '', focus = true) {
+    $('prompt').value = text
+    resize()
+    if (focus) {
+      $('prompt').focus()
+      $('prompt').setSelectionRange(text.length, text.length)
+    }
+  }
+  function resize() {
+    const el = $('prompt')
+    el.style.height = 'auto'
+    el.style.height = Math.min(220, Math.max(56, el.scrollHeight)) + 'px'
+    compose()
+  }
+  async function submit() {
+    if (isSending) return
+    if (session.busy) {
+      update(await rpc('stop'))
+      return
+    }
+    if (!settings.ready) return config()
+    const text = $('prompt').value.trim()
+    if (!text) return
+    isSending = true
+    try {
+      if (/^\/(focus|measure|compare|hotpath|recheck)\b/.test(text)) mode = 'discuss'
+      const next = await rpc('send', { text, mode, effort: $('effort').value, refs })
+      refs = []
+      enter('')
+      hideMenu()
+      update(next)
+    } finally {
+      isSending = false
+    }
+  }
+
+  const makeField = (id, label, value = '', placeholder = '', type = 'text') =>
+    '<label class="field"><span>' +
+    esc(label) +
+    '</span><input id="' +
+    id +
+    '" type="' +
+    type +
+    '" value="' +
+    esc(value) +
+    '" placeholder="' +
+    esc(placeholder) +
+    '" spellcheck="false" autocomplete="off"></label>'
+  function modal(title, body, footer = '', cls = '') {
+    if (dialog.open && editing) throw new Error('请先预览或取消当前编辑。')
+    dialog.className = cls
+    $('modal').innerHTML =
+      '<header><h2>' +
+      esc(title) +
+      '</h2>' +
+      action('dismiss', '', 'close', 'icon end', ' title="关闭"') +
+      '</header>' +
+      '<div class="modal-body">' +
+      body +
+      '</div><div hidden id="modalError" role="alert"></div>' +
+      (footer ? '<footer>' + footer + '</footer>' : '')
+    if (!dialog.open) dialog.showModal()
+  }
+  function dismiss() {
+    if (editing && $('editor').value !== source.original) {
+      if (!confirm('放弃未保存的编辑？')) return
+    }
+    editing = false
+    dialog.close()
+    $('prompt').focus()
+  }
+  function config() {
+    const s = settings.custom
+    const selected = settings.kind
+    const hasExisting = Boolean(settings.existing)
+    modal(
+      '模型设置',
+      (!settings.engine ? hint('未找到 OpenCode。请安装 2.6.7 或设置 CODER_ENGINE。', 'alert') : '') +
+        '<div class="connection-choices">' +
+        (hasExisting
+          ? '<label><input type="radio" name="connection" value="existing" ' +
+            (selected === 'existing' ? 'checked' : '') +
+            '>' +
+            icon('cpu') +
+            esc(settings.existing) +
+            '</label>'
+          : '') +
+        '<label><input type="radio" name="connection" value="custom" ' +
+        (selected !== 'existing' ? 'checked' : '') +
+        '>' +
+        icon('settings') +
+        '自定义 API</label></div>' +
+        '<section id="existing-settings">' +
+        hint('使用已接入的 OpenCode 连接和会话。Coder 不会改写这份模型配置。', 'shield') +
+        '</section>' +
+        '<section id="custom-settings">' +
+        makeField('url', 'Base URL', s.baseURL, 'http://127.0.0.1:8000/v1') +
+        makeField('model', '模型 ID', s.model, '与服务端模型名保持一致') +
+        makeField('context', '上下文长度（tokens）', s.context || 8192, '8192', 'number') +
+        (settings.windows
+          ? makeField(
+              'key',
+              'API Key（可选）',
+              '',
+              s.hasKey ? '已加密保存，留空保持' : '本地无认证服务可留空',
+              'password'
+            ) +
+            (s.hasKey
+              ? '<label class="check"><input type="checkbox" id="clear-key">移除已保存的密钥</label>'
+              : '') +
+            hint('密钥使用 Windows 当前账户加密。更换地址或模型后，请重新输入。', 'lock')
+          : hint('通过环境变量 CODER_API_KEY 和 CODER_API_URL 提供密钥，地址须与上方一致。', 'lock')) +
+        '<p class="muted explain">服务需兼容 OpenAI Chat Completions，支持流式输出和工具调用。你选中的代码、提示与工具结果会发送给该服务。仅连接可信地址。</p></section>',
+      action('dismiss', '取消') + action('save', '保存并切换', 'check', 'btn primary')
+    )
+    configFields()
+  }
+  function configFields() {
+    const custom = document.querySelector('input[name=connection]:checked')?.value === 'custom'
+    $('existing-settings').hidden = custom
+    $('custom-settings').hidden = !custom
+  }
+  async function changeProject(args, name = 'project') {
+    const next = await rpc(name, args)
+    settings = await rpc('settings')
+    sessionId = ''
+    mode = 'discuss'
+    refs = []
+    hot = null
+    project = null
+    budget = 0
+    tab = 'files'
+    errorFocus = ''
+    $('query').value = ''
+    $('history-filter').hidden = true
+    if (dialog.open) dialog.close()
+    root.classList.remove('mobile-nav', 'mobile-tools')
+    update(next)
+    enter('')
+    initialPanels()
+  }
+  function projects() {
+    const quick = [...new Set([session.root, ...settings.recent])]
+    modal(
+      '打开项目',
+      '<div class="fileInput">' +
+        makeField('folder', '项目目录', session.root, '输入本机完整路径') +
+        (settings.windows ? action('pick', '浏览', 'folder', 'btn', attr('target', 'folder')) : '') +
+        '</div>' +
+        '<div class="minor recentLabel">最近项目</div><div class="recent">' +
+        join(
+          quick,
+          (x) =>
+            '<button data-act="recent"' +
+            attr('root', x) +
+            '>' +
+            icon('folder') +
+            '<span class="stack"><strong>' +
+            esc(basename(x)) +
+            (x === settings.demo ? ' · 性能案例' : '') +
+            '</strong><small title="' +
+            esc(x) +
+            '">' +
+            esc(x) +
+            '</small></span>' +
+            (x === session.root ? icon('check') : '') +
+            '</button>'
+        ) +
+        '</div>',
+      action('dismiss', '取消') + action('open-project', '打开项目', 'arrow', 'btn primary')
+    )
+    $('folder').select()
+  }
+  async function refreshRepo() {
+    const gen = generation
+    const next = await rpc('repo')
+    if (gen !== generation) return
+    project = next
+    $('branch').hidden = !project
+    $('branch').innerHTML = project ? icon('git', 13) + esc(project.branch) : ''
+    $('count').hidden = !project?.total
+    $('count').textContent = String(project?.total || 0)
+    if (tab === 'changes') changeList()
+    welcome()
+  }
+  function initialPanels() {
+    const gen = generation
+    refreshRepo().catch(fault)
+    files()
+    loadFocus(true).catch(fault)
+  }
+  function selectTab(next) {
+    tab = next
+    $$('.tabs [data-tab]').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab))
+    if (tab === 'focus') focusPanel()
+    if (tab === 'changes') changeList()
+    if (tab === 'files') files()
+  }
+  function fileRows(data) {
+    return join(data, (entry) => {
+      const { rel, dir, name } = entry
+      return (
+        '<div><button class="file-row" data-act="' +
+        (dir ? 'expand' : 'source') +
+        '"' +
+        attr('rel', rel) +
+        ' title="' +
+        esc(rel) +
+        '">' +
+        (dir ? icon('right', 13) + icon('folder', 15) : '<span class="indent"></span>' + icon('file', 14)) +
+        '<span>' +
+        esc(name) +
+        '</span></button></div>'
+      )
+    })
+  }
+  async function files() {
+    const seq = ++treeSeq
+    $$('.tabs [data-tab]').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab))
+    if (tab !== 'files') return
+    $('panel').innerHTML =
+      '<div class="file-head"><div class="searchbar">' +
+      icon('search', 15) +
+      '<input id="file-query" placeholder="查找文件" type="search" aria-label="查找文件"></div></div><div id="tree" class="file-tree"></div>'
+    const data = await rpc('tree', { rel: '' })
+    if (seq !== treeSeq || tab !== 'files') return
+    $('tree').innerHTML =
+      fileRows(data.items) + (data.more ? hint('仅显示前 1500 项，可按文件名查找。') : '') ||
+      hint('此目录还没有文件。', 'folder')
+    $('tree').cache = $('tree').innerHTML
+  }
+  async function filterFiles(q) {
+    const n = ++searchIndex
+    const tree = $('tree')
+    if (!q.trim()) {
+      tree.innerHTML = tree.cache
+      return
+    }
+    const names = await rpc('find', { query: q })
+    if (n !== searchIndex || tree !== $('tree')) return
+    tree.innerHTML =
+      join(
+        names,
+        (x) =>
+          '<button data-act="source" class="match"' +
+          attr('rel', x) +
+          '>' +
+          icon('file', 14) +
+          '<span>' +
+          esc(x) +
+          '</span></button>'
+      ) || hint('没有匹配的文件。')
+  }
+  function changeList() {
+    $('panel').innerHTML =
+      '<div class="padded">' +
+      (project
+        ? '<div class="between"><strong>工作区</strong>' +
+          badge('neutral', project.total + ' 个文件') +
+          '</div>' +
+          (project.total ? '<p class="muted explain">点击查看与 HEAD 的差异，包含未暂存的改动。</p>' : '') +
+          (join(
+            project.changes,
+            (c) =>
+              '<button class="change-row" data-act="changes"' +
+              attr('rel', c.rel) +
+              '><span class="status">' +
+              esc(c.status) +
+              '</span><span>' +
+              esc(c.rel) +
+              '</span></button>'
+          ) || hint('当前工作区没有改动。', 'check')) +
+          (project.total > project.changes.length ? hint('仅显示前 500 项。') : '') +
+          (project.total ? action('review', '讨论这些改动', 'chat', 'btn wide-btn') : '')
+        : hint('当前目录不是 Git 仓库根目录，仍可浏览源码与讨论。', 'git')) +
+      (session.journal.length
+        ? '<div class="groupLabel">本窗口可撤回的编辑</div>' +
+          join(
+            session.journal,
+            (x) =>
+              '<button class="change-row" data-act="undo"' +
+              attr('id', x.id) +
+              '>' +
+              icon('undo', 14) +
+              '<span>' +
+              esc(x.rel) +
+              '</span></button>'
+          ) +
+          hint('撤回前会展示反向差异。如果文件已被其他人改动，Coder 会停止。', 'shield')
+        : '') +
+      '</div>'
+  }
+  async function review() {
+    if (!project?.total) {
+      note('没有可审查的改动。')
+      return
+    }
+    const gen = generation
+    const data = []
+    let left = 6200
+    for (const c of project.changes.slice(0, 6)) {
+      if (left < 150) break
+      try {
+        const d = await rpc('changes', { rel: c.rel })
+        data.push(d.slice(0, left) + (d.length > left ? '\n[已截断]' : ''))
+        left -= d.length
+      } catch {}
+    }
+    if (gen !== generation) return
+    if (!data.length) throw new Error('没有可展示的文本差异。')
+    setMode('discuss')
+    enter(
+      '请审查以下工作区差异，先核对源码，再指出最重要的正确性风险和缺少的测试。共 ' +
+        project.total +
+        ' 个改动文件，以下仅含 ' +
+        data.length +
+        ' 个文件的全部或部分内容。\n\n' +
+        data.join('\n')
+    )
+    root.classList.remove('mobile-tools')
+  }
+  async function loadFocus(auto = false) {
+    const seq = ++focusSeq
+    focusLoading = true
+    if (tab === 'focus') focusPanel()
+    try {
+      const cached = await rpc('preview')
+      if (seq !== focusSeq) return
+      if (!cached) {
+        hot = null
+        errorFocus = ''
+        return
+      }
+      hot = cached
+      if (auto && tab === 'files' && !$('file-query')?.value && !$('tree .expanded')) selectTab('focus')
+      const next = await rpc('focus')
+      if (seq !== focusSeq) return
+      hot = next
+      errorFocus = ''
+    } catch (e) {
+      if (seq !== focusSeq) return
+      hot = null
+      errorFocus = e.message
+    } finally {
+      if (seq === focusSeq) {
+        focusLoading = false
+        if (tab === 'focus') focusPanel()
+        welcome()
+      }
+    }
+  }
+  function focusPanel() {
+    const controls = action('scan', '分析项目', 'bars', 'btn wide-btn')
+    if (scanBusy || (focusLoading && !hot)) {
+      $('panel').innerHTML =
+        '<div class="padded">' +
+        hint(scanBusy ? '正在分析源文件，可以继续浏览项目。' : '正在核对源码摘要…', 'clock') +
+        '</div>'
+      return
+    }
+    if (!hot) {
+      $('panel').innerHTML =
+        '<div class="padded startFocus"><div class="starter-icon activity">' +
+        icon('activity', 22) +
+        '</div><h3>定位值得看的代码</h3><p class="explain">导入实际采样，按核心函数缩小阅读范围。没有采样时，先查找循环和重复操作，列出待测项。</p>' +
+        (errorFocus ? hint(errorFocus, 'alert') : '') +
+        controls +
+        '</div>'
+      return
+    }
+    const b = hot.budgets[budget] || hot.budgets[0]
+    const rows = b.selected
+    const label = focusLoading
+      ? '正在校验'
+      : !hot.observed
+        ? '静态待测'
+        : hot.compare
+          ? '历史采样'
+          : hot.matchedDigest
+            ? '已绑定源码'
+            : '版本未核验'
+    const meter = hot.observed
+      ? '<div class="meter" title="' +
+        esc(hot.metric) +
+        '">' +
+        join(
+          rows,
+          (f, i) =>
+            '<i style="width:' +
+            Math.max(0, Math.min(100, Number(f.share))) +
+            '%; opacity:' +
+            Math.max(0.38, 1 - i * 0.12) +
+            '"></i>'
+        ) +
+        '</div>'
+      : ''
+    $('panel').innerHTML =
+      '<section class="budget-head"><div class="between"><strong>阅读预算</strong><div class="select-budget">' +
+      join(hot.budgets, (item, i) =>
+        action(
+          'budget',
+          item.percent ? item.percent + '%' : item.maxLines + ' 行',
+          '',
+          i === budget ? 'selected' : '',
+          attr('index', i)
+        )
+      ) +
+      '</div></div>' +
+      '<div class="metric"><div class="between"><span>' +
+      (hot.observed ? '选中项占比' : '建议阅读') +
+      '</span>' +
+      badge('metric-label', label) +
+      '</div>' +
+      '<div class="metric-big">' +
+      (hot.observed
+        ? Number(b.share || 0).toFixed(2) + '<span>%</span>'
+        : number(b.used) + '<span> 行</span>') +
+      '</div>' +
+      meter +
+      '<p>' +
+      rows.length +
+      ' 个函数 <span>·</span> ' +
+      number(b.used) +
+      ' / ' +
+      number(hot.lines) +
+      ' 行</p></div>' +
+      '<div class="tiny-caption">' +
+      esc(hot.metric || '尚未测量运行耗时') +
+      '</div>' +
+      '<button class="text-btn signal" data-act="basis">' +
+      icon('info', 14) +
+      (hot.observed ? '统计口径与验证范围' : '筛选依据') +
+      icon('right', 14) +
+      '</button></section>' +
+      (focusLoading
+        ? '<div class="checking">' +
+          hint('正在核对快照。上述数字来自上次报告，校验后可查看函数。', 'clock') +
+          '</div>'
+        : '<div class="focus-list"><div class="between"><strong>候选函数</strong><span class="muted">' +
+          (hot.observed ? hot.windows + ' 个窗口' : '待验证') +
+          '</span></div>' +
+          (join(
+            rows,
+            (f) =>
+              '<button class="candidate" data-act="candidate"' +
+              attr('index', f.number) +
+              ' title="' +
+              esc(f.rel) +
+              '"><span class="ordinal">' +
+              String(f.number).padStart(2, '0') +
+              '</span><span class="stack"><strong>' +
+              esc(f.symbol) +
+              '</strong><small>' +
+              pathLabel(f.rel, f.start) +
+              '</small></span><span class="end share">' +
+              (hot.observed ? pct(f.share) : icon('right', 14)) +
+              '</span></button>'
+          ) || hint('没有符合当前行数预算的完整函数。小项目可在分析时直接指定行数。')) +
+          '</div>') +
+      '<div class="panel-foot">' +
+      controls +
+      '</div>'
+  }
+  function basis() {
+    const b = hot.budgets[budget]
+    modal(
+      '统计口径与验证范围',
+      '<div class="fact-grid">' +
+        join(
+          [
+            ['源文件', number(hot.files)],
+            ['具名定义', number(hot.definitions)],
+            ['总行数', number(hot.lines)],
+            ['行数上限', number(b.maxLines)],
+          ],
+          ([k, v]) => '<div><small>' + k + '</small><b>' + v + '</b></div>'
+        ) +
+        '</div>' +
+        '<h3>' +
+        esc(hot.metric || '静态筛查') +
+        '</h3><p class="explain">' +
+        esc(hot.warning) +
+        '</p>' +
+        (hot.observed
+          ? '<h3>可定位范围</h3><p class="explain">成功归属到函数的权重占 ' +
+            pct(hot.mapped) +
+            '。有 ' +
+            number(hot.eligible) +
+            ' 个候选满足筛选条件，另有 ' +
+            number(hot.skipped) +
+            ' 个暂不参与排序。</p>' +
+            join(
+              (hot.reasons || []).slice(0, 4),
+              (r) => '<div class="between muted"><span>' + esc(r.name) + '</span>' + pct(r.share) + '</div>'
+            )
+          : '') +
+        (b.holdout
+          ? '<h3>保留窗口检查</h3><p class="explain">只使用前 ' +
+            (hot.windows - 1) +
+            ' 个窗口选出 ' +
+            b.holdout.count +
+            ' 个函数，最后一个窗口命中 ' +
+            b.holdout.found +
+            ' 个，占比 ' +
+            pct(b.holdout.validation) +
+            '。' +
+            (b.holdout.same ? '与全部窗口选出的成员一致。' : '与全部窗口选出的成员有差异。') +
+            '</p>'
+          : '') +
+        '<p class="muted explain">分析于 ' +
+        esc(new Date(hot.created).toLocaleString('zh-CN')) +
+        '。候选编号在不同预算间保持不变。每次发送 /focus 都会检查源码是否仍与分析时相同。</p>',
+      action('dismiss', '知道了', '', 'btn primary')
+    )
+  }
+  function decisions(f) {
+    return join(f.trials, (t) => {
+      const go = t.at
+        ? action(
+            'source',
+            'L' + t.at + ' · ' + t.scope,
+            'code',
+            'text-btn site',
+            attr('rel', f.rel) + attr('line', t.at)
+          )
+        : ''
+      return (
+        '<section class="decision"><div class="between"><strong>' +
+        esc(t.verdict) +
+        '</strong>' +
+        badge('neutral', '独立微基准') +
+        '</div>' +
+        '<p class="explain">' +
+        esc(t.question) +
+        '</p>' +
+        go +
+        '<div class="caption">' +
+        esc(t.shape) +
+        ' · ' +
+        Number(t.width) +
+        ' 列 · ' +
+        Number(t.count) +
+        ' 组配对</div>' +
+        '<div class="trial-pair">' +
+        join(
+          [
+            [t.control, t.controlUs],
+            [t.variant, t.variantUs],
+          ],
+          ([params, time]) =>
+            '<div><code>' + esc(params) + '</code><strong>' + Number(time).toFixed(2) + ' μs</strong></div>'
+        ) +
+        '</div>' +
+        '<p class="explain">候选中位耗时' +
+        (t.reduction >= 0 ? '降低 ' : '增加 ') +
+        Math.abs(t.reduction).toFixed(2) +
+        '%。' +
+        number(t.different) +
+        ' / ' +
+        number(t.elements) +
+        ' 个输出元素逐位不同，最大绝对误差 ' +
+        esc(t.maxAbs) +
+        '。仅对应本次输入。</p>' +
+        action(
+          'question-trial',
+          '讨论这个取舍',
+          'chat',
+          'text-btn',
+          attr('index', f.number) + attr('line', t.at || f.start)
+        ) +
+        '</section>'
+      )
+    })
+  }
+  function candidate(i) {
+    const f = hot.budgets.flatMap((b) => b.selected).find((x) => x.number === i)
+    if (!f) return
+    const refs = [...(f.anchors || []), ...(f.crossChecks || [])]
+    modal(
+      '#' + i + '  ' + f.symbol,
+      '<button data-act="source" class="full-path"' +
+        attr('rel', f.rel) +
+        attr('line', f.start) +
+        '>' +
+        icon('code') +
+        esc(f.rel) +
+        ':' +
+        f.start +
+        '–' +
+        f.end +
+        '</button>' +
+        '<p class="explain">' +
+        (hot.observed
+          ? (hot.compare ? '历史样本' : '样本') +
+            '中占 ' +
+            pct(f.share) +
+            '，出现于 ' +
+            f.support +
+            ' / ' +
+            hot.windows +
+            ' 个窗口。占比不能推算为提速。'
+          : '暂无采样。这一项来自源码结构，尚未证实耗时。') +
+        '</p>' +
+        decisions(f) +
+        '<h3>' +
+        (f.trials.length ? '其他待验证问题' : '需要人工判断') +
+        '</h3><p class="explain">' +
+        esc(f.advice?.[0]) +
+        '</p><p class="explain muted">' +
+        esc(f.advice?.[1]) +
+        '</p>' +
+        (refs.length
+          ? '<details class="anchors" ' +
+            (f.trials.length ? '' : 'open') +
+            '><summary>源码证据 · ' +
+            refs.length +
+            ' 处</summary><div class="evidence">' +
+            join(
+              refs,
+              (a) =>
+                '<button data-act="source"' +
+                attr('rel', f.rel) +
+                attr('line', a.line) +
+                '><code>L' +
+                Number(a.line) +
+                '</code><span>' +
+                esc(a.kind) +
+                (a.scope ? ' · ' + esc(a.scope) : '') +
+                '</span>' +
+                icon('right', 13) +
+                '</button>'
+            ) +
+            '</div></details>'
+          : ''),
+      action('source', '查看代码', 'code', 'btn', attr('rel', f.rel) + attr('line', f.start)) +
+        action('discuss-hot', '讨论此处', 'chat', 'btn primary', attr('index', i)),
+      'medium'
+    )
+  }
+  function scanDialog() {
+    modal(
+      '分析项目',
+      '<div class="fileInput">' +
+        makeField('profile', '采样文件（留空执行静态分析）', '', 'pprof、V8、Nsight、folded、JSON') +
+        (settings.windows ? action('pick', '浏览', 'folder', 'btn', attr('target', 'profile')) : '') +
+        '</div>' +
+        '<div class="cols">' +
+        makeField('width', '并发宽度（可选）', '', '自动', 'number') +
+        makeField('lines', '阅读行数上限（可选）', '', '0.1% 和 1%', 'number') +
+        '</div>' +
+        '<details class="advanced"><summary>采样路径与范围</summary>' +
+        makeField('reference', '采样时的源码目录（可选）', '', '仅映射未改变的函数体') +
+        makeField('prefix', '采样机上的源码根路径（可选）', '', '用于路径映射') +
+        '<label class="check"><input id="all" type="checkbox">纳入测试与第三方代码</label></details>' +
+        hint('小项目可指定 200 行。分析在本机执行，报告保存在项目外。', 'info') +
+        (hot?.observed || errorFocus
+          ? '<label class="check warning"><input id="replace" type="checkbox">我确认替换此项目已有的报告</label>'
+          : ''),
+      action('dismiss', '取消') + action('do-scan', '开始分析', 'bars', 'btn primary')
+    )
+  }
+  async function scan() {
+    const value = (k) => $(k).value.trim()
+    const options = {
+      profile: value('profile'),
+      lines: value('lines'),
+      width: value('width'),
+      reference: value('reference'),
+      prefix: value('prefix'),
+      all: $('all').checked,
+      replace: $('replace')?.checked,
+    }
+    if ($('replace') && !options.replace) throw new Error('请先确认是否替换现有报告。')
+    if (!options.profile && (options.width || options.prefix || options.reference))
+      throw new Error('并发与采样路径需要配合采样文件使用。')
+    dialog.close()
+    focusSeq++
+    focusLoading = false
+    scanBusy = true
+    selectTab('focus')
+    try {
+      hot = await rpc('scan', options)
+      errorFocus = ''
+      budget = 0
+      note('分析完成，已更新候选函数。')
+    } finally {
+      scanBusy = false
+      if (tab === 'focus') focusPanel()
+      holdIntro = ''
+      welcome()
+    }
+  }
+
+  async function openSource(rel, at = 1) {
+    const data = await rpc('file', { rel })
+    data.original = data.text.replace(/\r\n?/g, '\n').replace(/^\ufeff/, '')
+    data.lines = data.original.split('\n')
+    data.start = data.end = Math.max(1, Math.min(Number(at) || 1, data.lines.length))
+    source = data
+    viewCode()
+  }
+  function viewCode() {
+    editing = false
+    const f = source
+    modal(
+      f.rel,
+      '<div class="source-bar"><span>' +
+        number(f.lines.length) +
+        ' 行</span><span>UTF-8</span><input id="goto" type="number" min="1" placeholder="跳转行" aria-label="跳转到行号">' +
+        action('goto', '转到', '', 'text-btn') +
+        '<span class="end">点击行号选取，Shift 多选</span></div><div id="code" tabindex="0"></div>',
+      '<span class="selected-range" id="line-count"></span>' +
+        action('edit-file', '手动编辑', 'edit', 'btn') +
+        action('quote', '引用到对话', 'at', 'btn primary'),
+      'source'
+    )
+    renderLines(f.start)
+  }
+  function renderLines(at) {
+    const f = source
+    const begin = (f.from = Math.max(1, at - 380))
+    const end = (f.to = Math.min(f.lines.length, at + 700))
+    let html = begin > 1 ? action('more-up', '加载前面的代码', 'up', 'text-btn') : ''
+    for (let n = begin; n <= end; n++) {
+      const line = f.lines[n - 1]
+      html +=
+        '<div class="line" id="line-' +
+        n +
+        '"><button data-act="line" data-index="' +
+        n +
+        '">' +
+        n +
+        '</button><code>' +
+        syntax(line.slice(0, 8000)) +
+        (line.length > 8000 ? ' …' : '') +
+        '</code></div>'
+    }
+    html += end < f.lines.length ? action('more-down', '加载后面的代码', 'down', 'text-btn') : ''
+    $('code').innerHTML = html
+    selection()
+    $('line-' + at)?.scrollIntoView({ block: 'center' })
+  }
+  function selection() {
+    const { start, end } = source
+    $$('#code .selected').forEach((el) => el.classList.remove('selected'))
+    for (let n = start; n <= end; n++) $('line-' + n)?.classList.add('selected')
+    $('line-count').textContent =
+      start === end ? 'L' + start : 'L' + start + ' – ' + end + '  ·  ' + (end - start + 1) + ' 行'
+  }
+  function quoteSelection() {
+    const { start, end, rel, version } = source
+    if (end - start >= 120) throw new Error('请把选区缩小到 120 行以内。')
+    if (refs.length >= 5) throw new Error('一次最多引用 5 段。')
+    if (!refs.some((x) => x.rel === rel && x.start === start && x.end === end))
+      refs.push({ start, end, rel, version })
+    dialog.close()
+    hideMenu()
+    root.classList.remove('mobile-tools')
+    enter($('prompt').value.replace(/(^|\s)@[^\s]*$/, '$1'))
+  }
+  function editFile() {
+    if (session.busy) throw new Error('等当前任务结束后再手动编辑。')
+    setMode('build')
+    modal(
+      '编辑 · ' + source.rel,
+      '<textarea id="editor" spellcheck="false" wrap="off" aria-label="源文件"></textarea>',
+      '<span class="selected-range">未写入磁盘</span>' +
+        action('back-code', '取消') +
+        action('preview', '预览差异', 'code', 'btn primary'),
+      'source'
+    )
+    $('editor').value = source.draft ?? source.original
+    const pos = source.lines.slice(0, source.start - 1).reduce((n, s) => n + s.length + 1, 0)
+    $('editor').setSelectionRange(pos, pos)
+    $('editor').scrollTop = Math.max(0, (source.start - 6) * 22)
+    $('editor').focus()
+    editing = true
+  }
+  async function preview(undo) {
+    const p = { undo, mode: 'build' }
+    if (!undo) {
+      source.draft = $('editor').value
+      const bom = source.text.startsWith('\ufeff') ? '\ufeff' : ''
+      const crlf = source.text.includes('\r\n') && !/(^|[^\r])\n/.test(source.text)
+      p.text = bom + (crlf ? source.draft.replace(/\n/g, '\r\n') : source.draft)
+      p.rel = source.rel
+      p.version = source.version
+    }
+    if (session.busy) throw new Error('请等当前任务结束。')
+    setMode('build')
+    proposal = await rpc('propose', p)
+    editing = false
+    modal(
+      (undo ? '撤回 · ' : '确认修改 · ') + proposal.rel,
+      diff(proposal.diff),
+      action(undo ? 'dismiss' : 'edit-file', undo ? '取消' : '返回编辑') +
+        action('apply', undo ? '确认撤回' : '确认写入', 'check', 'btn primary', attr('id', proposal.id)),
+      'source patch'
+    )
+  }
+  const slashItems = [
+    ['focus', '讨论某个候选函数', '/focus 1 '],
+    ['hotpath', '追踪执行路径', '/hotpath '],
+    ['compare', '比较两种实现', '/compare '],
+    ['measure', '设计实验', '/measure '],
+    ['recheck', '复核结论', '/recheck '],
+  ]
+  function hideMenu() {
+    $('menu').hidden = true
+    $('menu').replaceChildren()
+    lastMenu = -1
+  }
+  function menu(html) {
+    if (!html) return hideMenu()
+    $('menu').innerHTML = html
+    $('menu').hidden = false
+    highlight(0)
+  }
+  function highlight(n) {
+    const rows = $$('#menu button')
+    if (!rows.length) return
+    lastMenu = (n + rows.length) % rows.length
+    rows.forEach((el, i) => el.classList.toggle('active', i === lastMenu))
+    rows[lastMenu].scrollIntoView({ block: 'nearest' })
+  }
+  async function suggest() {
+    const text = $('prompt').value
+    const slash = text.match(/^\/([a-z]*)$/)
+    const mention = text.match(/(?:^|\s)@(\S*)$/)
+    if (slash) {
+      menu(
+        join(
+          slashItems.filter(([name]) => name.startsWith(slash[1])),
+          ([k, label, x]) =>
+            '<button data-act="insert"' +
+            attr('prompt', x) +
+            '><code>/' +
+            k +
+            '</code><span>' +
+            label +
+            '</span>' +
+            icon('enter', 14) +
+            '</button>'
+        )
+      )
+    } else if (mention) {
+      const names = mention[1]
+        ? await rpc('find', { query: mention[1] })
+        : (await rpc('tree', { rel: '' })).items.filter((e) => !e.dir).map((e) => e.rel)
+      if ($('prompt').value !== text) return
+      menu(
+        join(names.slice(0, 7), (r) => action('source', r, 'file', '', attr('rel', r))) +
+          action('search-file', '查找其他文件', 'search', '')
+      )
+    } else hideMenu()
+  }
+  function palette() {
+    const tasks = [
+      ['project', '打开项目', 'folder'],
+      ['new', '新建会话', 'plus'],
+      ['search-file', '查找并引用代码', 'search'],
+      ['show-changes', '查看改动', 'git'],
+      ['show-hot', '查看热点', 'activity'],
+      ['scan', '分析项目', 'bars'],
+      ['settings', '模型设置', 'settings'],
+    ]
+    modal(
+      '命令面板',
+      '<div class="searchbar">' +
+        icon('search') +
+        '<input id="palette" placeholder="查找命令或会话" autocomplete="off"></div><div id="commands" class="recent"></div>'
+    )
+    function filter() {
+      const q = $('palette').value.trim().toLowerCase()
+      $('commands').innerHTML =
+        join(
+          tasks.filter(([a, b]) => (a + ' ' + b).toLowerCase().includes(q)),
+          ([a, b, c]) => action(a, b, c, '')
+        ) +
+        join(session.history.filter((x) => x.title.toLowerCase().includes(q)).slice(0, 8), (x) =>
+          action('load', x.title, 'chat', '', attr('id', x.id))
+        )
+    }
+    $('palette').addEventListener('input', filter)
+    filter()
+    $('palette').focus()
+  }
+  function showTools(which) {
+    root.classList.remove('hide-tools', 'mobile-nav')
+    if (smallScreen()) root.classList.add('mobile-tools')
+    selectTab(which)
+  }
+  async function handle(btn, event) {
+    const d = btn.dataset
+    const i = Number(d.index)
+    if (dialog.open && btn.closest('#commands')) dialog.close()
+    switch (d.act) {
+      case 'toggle-nav':
+        if (innerWidth <= 800) root.classList.remove('mobile-nav')
+        else root.classList.add('hide-nav')
+        break
+      case 'show-nav':
+        root.classList.remove('hide-nav', 'mobile-tools')
+        if (innerWidth <= 800) root.classList.add('mobile-nav')
+        break
+      case 'toggle-tools':
+        root.classList.remove('mobile-nav')
+        root.classList.toggle(smallScreen() ? 'mobile-tools' : 'hide-tools')
+        break
+      case 'shade':
+      case 'close-tools':
+        root.classList.remove('mobile-nav', 'mobile-tools')
+        break
+      case 'commands':
+        palette()
+        break
+      case 'dismiss':
+        dismiss()
+        break
+      case 'settings':
+        config()
+        break
+      case 'save': {
+        const kind = document.querySelector('input[name=connection]:checked').value
+        const values = {
+          kind,
+          baseURL: $('url').value,
+          model: $('model').value,
+          context: $('context').value,
+          apiKey: $('key')?.value,
+          clearKey: $('clear-key')?.checked,
+        }
+        btn.disabled = true
+        try {
+          await changeProject(values, 'saveSettings')
+          note('已保存连接。')
+        } finally {
+          btn.disabled = false
+        }
+        break
+      }
+      case 'project':
+        projects()
+        break
+      case 'pick': {
+        btn.disabled = true
+        try {
+          const selected = await rpc('pick', { file: d.target === 'profile' })
+          if (selected && $(d.target)) $(d.target).value = selected
+        } finally {
+          btn.disabled = false
+        }
+        break
+      }
+      case 'recent':
+        await changeProject({ root: d.root })
+        break
+      case 'open-project':
+        await changeProject({ root: $('folder').value })
+        break
+      case 'new':
+      case 'load': {
+        const next = await rpc(d.act, { id: d.id })
+        refs = []
+        mode = 'discuss'
+        root.classList.remove('mobile-nav')
+        update(next)
+        hideMenu()
+        enter('')
+        break
+      }
+      case 'search-session':
+        $('history-filter').hidden = !$('history-filter').hidden
+        $('query').value = ''
+        sidebar()
+        $('query').focus()
+        break
+      case 'tab':
+        selectTab(d.tab)
+        break
+      case 'refresh':
+        btn.classList.add('refreshing')
+        try {
+          await Promise.all([
+            rpc('history'),
+            refreshRepo(),
+            tab === 'focus' ? loadFocus() : tab === 'files' ? files() : Promise.resolve(),
+          ])
+        } finally {
+          btn.classList.remove('refreshing')
+        }
+        break
+      case 'expand': {
+        const parent = btn.parentElement
+        if (parent.lastElementChild !== btn) {
+          parent.lastElementChild.remove()
+          btn.classList.remove('expanded')
+          break
+        }
+        const data = await rpc('tree', { rel: d.rel })
+        if (parent.lastElementChild !== btn) return
+        const el = document.createElement('div')
+        el.className = 'nest'
+        el.innerHTML = fileRows(data.items) || '<div class="muted blank">空目录</div>'
+        btn.classList.add('expanded')
+        parent.append(el)
+        break
+      }
+      case 'source':
+        hideMenu()
+        await openSource(d.rel, Number(d.line || 1))
+        break
+      case 'changes': {
+        const patch = await rpc('changes', { rel: d.rel })
+        modal(
+          d.rel,
+          diff(patch),
+          action('dismiss', '关闭') + action('source', '查看文件', 'code', 'btn primary', attr('rel', d.rel)),
+          'source patch'
+        )
+        break
+      }
+      case 'review':
+        await review()
+        break
+      case 'line': {
+        const anchor = event.shiftKey ? source.anchor || source.start : i
+        source.anchor = anchor
+        source.start = Math.min(anchor, i)
+        source.end = Math.max(anchor, i)
+        selection()
+        break
+      }
+      case 'goto': {
+        const n = Number($('goto').value)
+        if (!Number.isInteger(n) || n <= 0 || n > source.lines.length) throw new Error('行号超出范围。')
+        source.start = source.end = source.anchor = n
+        renderLines(n)
+        break
+      }
+      case 'more-up':
+        renderLines(Math.max(1, source.from - 2))
+        break
+      case 'more-down':
+        renderLines(Math.min(source.lines.length, source.to + 2))
+        break
+      case 'quote':
+        quoteSelection()
+        break
+      case 'edit-file':
+        editFile()
+        break
+      case 'back-code':
+        source.draft = null
+        viewCode()
+        break
+      case 'preview':
+        await preview()
+        break
+      case 'undo':
+        await preview(d.id)
+        break
+      case 'apply':
+        await rpc('apply', { mode, id: d.id })
+        dialog.close()
+        await refreshRepo()
+        if (hot) {
+          hot = null
+          errorFocus = '项目已修改，请刷新或重新分析。'
+          holdIntro = ''
+          if (tab === 'focus') focusPanel()
+        }
+        note('文件已更新。')
+        break
+      case 'show-changes':
+        showTools('changes')
+        break
+      case 'show-hot':
+        showTools('focus')
+        break
+      case 'budget':
+        budget = i
+        focusPanel()
+        break
+      case 'basis':
+        basis()
+        break
+      case 'candidate':
+        candidate(i)
+        break
+      case 'question-trial':
+        dialog.close()
+        root.classList.remove('mobile-tools')
+        setMode('discuss')
+        enter(
+          '/focus ' +
+            i +
+            ' 先查第 ' +
+            d.line +
+            ' 行附近的调度条件。哪些语义必须保留？在速度和数值一致性间，你建议如何选择，还需要哪些验证？'
+        )
+        break
+      case 'scan':
+        scanDialog()
+        break
+      case 'do-scan':
+        await scan()
+        break
+      case 'discuss-hot':
+        dialog.close()
+        root.classList.remove('mobile-tools')
+        setMode('discuss')
+        enter('/focus ' + i + ' 这段代码最值得人工判断的是什么？')
+        break
+      case 'search-file':
+        hideMenu()
+        showTools('files')
+        $('file-query')?.focus()
+        break
+      case 'discuss':
+      case 'build':
+        setMode(d.act)
+        $('prompt').focus()
+        break
+      case 'attach':
+        enter($('prompt').value + ($('prompt').value ? ' @' : '@'))
+        await suggest()
+        break
+      case 'slash':
+        if (!$('prompt').value) {
+          enter('/')
+          await suggest()
+        } else
+          menu(
+            join(
+              slashItems,
+              ([k, label, x]) =>
+                '<button data-act="insert"' +
+                attr('prompt', x) +
+                '><code>/' +
+                k +
+                '</code><span>' +
+                label +
+                '</span></button>'
+            )
+          )
+        break
+      case 'insert':
+        setMode('discuss')
+        enter(d.prompt + ($('prompt').value.startsWith('/') ? '' : $('prompt').value))
+        hideMenu()
+        break
+      case 'unref':
+        refs.splice(i, 1)
+        compose()
+        break
+      case 'starter':
+        if (d.prompt === 'REVIEW') return review()
+        if (d.prompt === 'SCAN') return scanDialog()
+        if (d.prompt === 'SETUP') return config()
+        setMode('discuss')
+        enter(d.prompt)
+        break
+      case 'allow':
+      case 'reject':
+        btn.disabled = true
+        try {
+          update(await rpc('permission', { id: d.id, allowed: d.act === 'allow' }))
+        } finally {
+          btn.disabled = false
+        }
+        break
+      case 'copy-turn':
+      case 'copy-code': {
+        const text =
+          d.act === 'copy-turn'
+            ? session.items.find((x) => x.id === d.id)?.text
+            : btn.closest('.code-box').querySelector('pre').textContent
+        await navigator.clipboard.writeText(text || '')
+        note('已复制。')
+        break
+      }
+      case 'retry':
+        enter(session.items.findLast((x) => x.type === 'user')?.text || '')
+        break
+    }
+  }
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act]')
+    if (!btn?.closest('#menu') && e.target !== $('prompt')) hideMenu()
+    if (btn) handle(btn, e).catch(fault)
+  })
+  document.addEventListener('input', (e) => {
+    const target = e.target
+    if (target.id === 'prompt') {
+      resize()
+      clearTimeout(queryTimer)
+      queryTimer = setTimeout(() => suggest().catch(fault), 65)
+    }
+    if (target.id === 'file-query') {
+      clearTimeout(queryTimer)
+      queryTimer = setTimeout(() => filterFiles(target.value).catch(fault), 160)
+    }
+    if (target.name === 'connection') configFields()
+    if (target.id === 'query') sidebar()
+  })
+  document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return
+    if (dialog.open) {
+      if (e.key === 'Enter' && e.target.id === 'folder')
+        $('modal').querySelector('[data-act=open-project]').click()
+      if (e.key === 'Enter' && e.target.id === 'palette') $('commands').querySelector('button')?.click()
+      if (e.key === 'Enter' && e.target.id === 'goto') $('modal').querySelector('[data-act=goto]').click()
+      return
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault()
+      palette()
+      return
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+      e.preventDefault()
+      $('new-session').click()
+      return
+    }
+    if (e.key === 'Escape') {
+      hideMenu()
+      root.classList.remove('mobile-nav', 'mobile-tools')
+    }
+    if (e.target === $('prompt')) {
+      if (!$('menu').hidden && ['ArrowUp', 'ArrowDown', 'Enter', 'Tab'].includes(e.key)) {
+        e.preventDefault()
+        if (e.key === 'Enter' || e.key === 'Tab') $$('#menu button')[lastMenu]?.click()
+        else highlight(lastMenu + (e.key === 'ArrowDown' ? 1 : -1))
+        return
+      }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault()
+        if (!session.busy) submit().catch(fault)
+      }
+    }
+  })
+  dialog.addEventListener('cancel', (e) => {
+    e.preventDefault()
+    dismiss()
+  })
+  dialog.addEventListener('close', () => {
+    editing = false
+    $('modal').replaceChildren()
+  })
+  $('compose').addEventListener('submit', (e) => {
+    e.preventDefault()
+    submit().catch(fault)
+  })
+  window.addEventListener('pagehide', () => {
+    stopped = true
+    fetch('/api/leave', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-coder-session': token },
+      body: '{}',
+      keepalive: true,
+    }).catch(() => {})
+  })
+  window.addEventListener('beforeunload', (e) => {
+    if (editing || session?.busy) {
+      e.preventDefault()
+      e.returnValue = true
+    }
+  })
+  async function init() {
+    $$('[data-icon]').forEach((el) => {
+      el.innerHTML = icon(el.dataset.icon)
+      if (el.title) el.setAttribute('aria-label', el.title)
+    })
+    settings = await rpc('settings')
+    update(await rpc('state'))
+    initialPanels()
+    poll()
+    if (!settings.ready || fragment.includes('setup')) config()
+    else enter('')
+  }
+  init().catch((e) => {
+    $('intro').innerHTML =
+      '<div class="welcome">' + logo + '<h2>Coder</h2>' + hint(e.message, 'alert') + '</div>'
+  })
+})()

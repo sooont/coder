@@ -1,0 +1,17 @@
+node_modules/
+.DS_Store
+.env
+.env.*
+*.log
+*.tmp
+*.tgz
+*.zip
+*.key
+*.pem
+.coder/
+.opencode/
+coverage/
+playwright-report/
+test-results/
+dist/
+local/

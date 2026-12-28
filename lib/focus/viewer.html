@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Coder · 性能分析</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#f4f6f9;--paper:#fff;--ink:#18283a;--low:#516277;--line:#dbe3ec;--blue:#166055;--mint:#087d6f;--pale:#e7f5f1;--azure:#2c5dc9;--sky:#eef3ff;--amber:#85541e;--code:Consolas,"Cascadia Code","Microsoft Yahei",monospace}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,"Segoe UI","Microsoft YaHei UI",sans-serif;font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased}
+button{font-family:inherit;font-size:inherit;cursor:pointer;color:inherit;border:0;background:none}
+button:focus-visible,summary:focus-visible{outline:3px solid #e7a130;outline-offset:-3px}
+a{color:var(--blue)}h1,h2,h3,p{margin:0}h1{font-size:28px;font-weight:680;letter-spacing:-.6px;overflow-wrap:anywhere}h2{font-size:16px;font-weight:650}h3{font-size:14px;margin-bottom:6px}
+code,.mono{font-family:var(--code);font-feature-settings:"tnum" 1;overflow-wrap:anywhere}
+.wrap{max-width:1430px;margin:0 auto;padding:0 4.5vw}
+header{color:#fff;background:#17293b}
+header .wrap,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header .wrap{height:58px;flex-wrap:nowrap}
+.brand{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:650}
+.brand span{letter-spacing:1.6px;font-size:16px}
+.slit{height:17px;border-left:1px solid #607084;margin:0 4px}
+.local{color:#c5d6e4;font-size:12px}
+.head{margin:26px 0 17px;align-items:flex-end}
+.hint{color:var(--low);font-size:13px;overflow-wrap:anywhere}
+.meta{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:4px 0 0}
+.pill{display:inline-flex;align-items:center;color:#16584d;background:#e0f2eb;font-size:12px;font-weight:600;border-radius:5px;padding:3px 9px;line-height:1.5}
+.warn{background:#fff2dc;color:var(--amber)}
+.segment{border:1px solid #cfd9e3;background:var(--paper);border-radius:8px;display:flex;padding:3px}
+.segment button{min-width:74px;padding:4px 10px;border-radius:5px;font-weight:600;font-size:13px}
+.segment [aria-pressed=true]{background:#1c3549;color:#fff}
+.budget{display:flex;gap:12px;align-items:center}
+.card{background:white;border:1px solid var(--line);box-shadow:0 2px 6px #20344804;border-radius:12px}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:16px}
+.stat{padding:17px 22px;position:relative}
+.stat+.stat:before{content:"";position:absolute;left:0;top:19px;bottom:19px;border-left:1px solid var(--line)}
+.stat b{display:block;font-size:30px;line-height:1.3;letter-spacing:-.8px;font-weight:660;font-variant-numeric:tabular-nums;margin:3px 0}
+.stat b small{font-size:16px;letter-spacing:0;margin-left:4px}
+.stat .primary{color:var(--mint)}
+.grid{display:grid;grid-template-columns:minmax(320px, .9fr) minmax(0,1.35fr);gap:16px;align-items:start}
+.boxhead{padding:15px 19px;border-bottom:1px solid var(--line)}
+#rank{overflow:hidden}#list{max-height:760px;overflow:auto}
+.pick{width:100%;padding:12px 18px;display:grid;grid-template-columns:27px minmax(0,1fr) auto;grid-template-rows:auto auto;align-items:center;gap:4px 7px;text-align:left;border-left:3px solid transparent}
+.pick+.pick{border-top:1px solid #e6ecf2}
+.pick:hover{background:#f2f8fb}
+.pick[aria-pressed=true]{background:#ecf7f4;border-left-color:var(--mint)}
+.pick .n{font:13px var(--code);color:#68798d;align-self:center;grid-row:1/3}
+.pick strong{font:600 15px var(--code);overflow-wrap:anywhere}
+.pick .pct{font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}
+.pick small{color:var(--low);font-size:12px}
+.track{height:5px;background:#e1e8ee;border-radius:4px;overflow:hidden}
+.bar{height:100%;background:#7199cb;border-radius:4px}
+.pick[aria-pressed=true] .bar{background:var(--mint)}
+#details{min-width:0;padding:19px 22px}
+#details h2{font:600 22px var(--code);margin:8px 0 5px}
+.control{display:flex;gap:6px;flex-wrap:wrap}
+.action{padding:6px 11px;display:inline-flex;align-items:center;gap:6px;background:var(--mint);color:#fff;border-radius:6px;font-size:13px;font-weight:600;white-space:nowrap}
+.action:hover{background:#126356}
+.subtle{background:#f0f3f7;color:#314961}.subtle:hover{background:#dce4ed}
+.facts{display:flex;gap:12px;flex-wrap:wrap;margin:13px 0}
+.fact{flex:1;background:#f3f6fa;padding:8px 11px;border-radius:7px;min-width:95px}
+.fact b{font-size:18px;font-weight:620;display:block;line-height:1.45;font-variant-numeric:tabular-nums}
+.fact small{color:var(--low);font-size:12px}
+section+section{margin-top:17px}
+.explain{padding:13px 15px;border-radius:8px;background:var(--pale);color:#153f3b}
+.explain p+p{margin-top:5px}
+.explain b{display:inline;color:var(--blue);margin-right:9px;font-size:13px}
+.anchor{display:grid;grid-template-columns:60px 1fr;gap:0 10px;align-items:baseline;font-size:13px;padding:6px 0}
+.anchor+.anchor{border-top:1px solid #e9edf2}
+.anchor .ln{font:600 13px var(--code);color:#1e59ab}
+.anchor code{grid-column:2;font-size:13px;color:#344d67;overflow-wrap:anywhere;line-height:1.48}
+details{margin-top:10px}
+summary{cursor:pointer;color:#3c566c;line-height:1.7;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.additional{padding:14px 20px;margin-top:15px}
+.additional summary{font-size:14px;color:var(--ink)}
+table{width:100%;border-collapse:collapse;font-size:13px;text-align:left;margin:10px 0;font-variant-numeric:tabular-nums}
+th,td{padding:8px 6px;vertical-align:top;border-bottom:1px solid #e2e9f0;overflow-wrap:anywhere}
+td:first-child{max-width:300px}th{color:var(--low);font-weight:500}
+.scroll{overflow-x:auto}
+.footer{font-size:12px;color:var(--low);margin:18px 0 28px;overflow-wrap:anywhere}
+.footnote{border-top:1px solid var(--line);padding:12px 18px;color:var(--low);font-size:12px}
+#copied{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);border-radius:6px;padding:10px 17px;color:white;background:#172d40;z-index:2}
+#manual{width:100%;height:115px;border:1px solid var(--line);margin-top:10px;border-radius:6px;padding:9px;font-family:inherit}
+.smallnote{background:#fff8eb;border:1px solid #f4e3c4;border-radius:8px;padding:9px 14px;color:#765328;font-size:13px;margin-bottom:16px}
+@media(min-width:1500px){.wrap{padding:0 35px}}
+@media(max-width:940px){.wrap{padding:0 20px}.grid{grid-template-columns:minmax(280px,.82fr) minmax(0,1.18fr)}.stat{padding:14px 16px}.pick{padding:10px 12px}.pick strong{font-size:14px}#details{padding:16px}}
+@media(max-width:740px){.wrap{padding:0 13px}h1{font-size:22px}.grid{grid-template-columns:1fr;gap:12px}.local{font-size:11px}.head{margin-top:15px}.cards{grid-template-columns:1fr 1fr}.stat{padding:12px 14px}.stat:last-child{grid-column:1/-1;border-top:1px solid var(--line)}.stat:last-child:before{display:none}.stat b{font-size:24px}.hint{font-size:12px}#list{max-height:316px}.pick{padding:10px}.brand{font-size:13px}.brand span{font-size:14px}.meta{font-size:12px}.additional{padding:12px}.anchor{grid-template-columns:49px 1fr}.action{font-size:12px}.stat b small{font-size:13px}#details h2{font-size:19px}}
+@media(max-width:740px){#list{max-height:600px}.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.fact{min-width:0}}
+@media print{header{color:black;background:white}.action,.segment{display:none}.grid{display:block}.card{margin-bottom:12px}#list{max-height:none}.bar{border:2px solid #789}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="brand"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 20L11.5 4L20.5 20H3Z" stroke="#72ded0" stroke-width="2.3" stroke-linejoin="round"/><path d="M7 13H17M10 17H19" stroke="#72ded0" stroke-width="1.8"/></svg><span>CODER</span><i class="slit"></i>性能分析</div><div class="local">本地报告 · 只读</div>
+</div></header>
+<main class="wrap">
+<div class="head row"><div><h1 id="title"></h1><div class="meta hint" id="subtitle"></div></div><div class="budget"><span class="hint">阅读预算</span><div id="tabs" class="segment" aria-label="切换阅读预算"></div></div></div>
+<div id="cards" class="cards card"></div>
+<div id="notice" class="smallnote"></div>
+<div class="grid">
+<div id="rank" class="card"><div class="row boxhead"><h2 id="listtitle"></h2><span class="hint" id="listunit"></span></div><div id="list"></div><div class="footnote" id="below"></div></div>
+<div class="card" id="details"></div>
+</div>
+<div id="extra"></div>
+<div id="footer" class="footer"></div>
+</main>
+<div id="copied" role="status" aria-live="polite" hidden></div>
+<script>
+'use strict'
+const R=/*REPORT*/null
+const el=id=>document.getElementById(id)
+const h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c])
+const fmt=n=>n==null?'—':n.toFixed(2)+'%'
+const num=n=>n.toLocaleString('en-US')
+const plain=(k,v)=>'<span class="pill '+k+'">'+h(v)+'</span>'
+const pad=n=>String(n).padStart(2,'0')
+const table=(headers,rows)=>'<div class="scroll"><table><thead><tr>'+headers.map(x=>'<th>'+h(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+h(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+const more=(name,content)=>'<details><summary>'+h(name)+'</summary>'+content+'</details>'
+const field=(k,v)=>'<div class="fact"><small>'+h(k)+'</small><b>'+h(v)+'</b></div>'
+const stat=(k,v,small,note,primary)=>'<div class="stat"><div class="hint">'+h(k)+'</div><b class="'+(primary?'primary':'')+'">'+h(v)+'<small>'+h(small)+'</small></b><div class="hint">'+h(note)+'</div></div>'
+let b=R.budgets[0], selected=0,timer
+document.title=R.name+' · Coder 性能分析'
+el('title').textContent=R.name+' / '+(R.observed?'值得复核的热点':'待测代码清单')
+el('subtitle').innerHTML=plain(R.compare?'warn':'',R.compare?'历史采样':R.observed?'运行数据':'静态筛查')+'<span>'+h(num(R.summary.files)+' 个文件 · '+num(R.summary.lines)+' 行 · '+num(R.summary.definitions)+' 个具名定义')+'</span>'
+function draw(){
+  el('tabs').innerHTML=R.budgets.map((x,i)=>'<button aria-pressed="'+(x===b)+'" data-tab="'+i+'">'+h(x.percent==null?num(x.maxLines)+' 行':x.percent+'%')+'</button>').join('')
+  el('tabs').querySelectorAll('button').forEach(n=>n.onclick=()=>{b=R.budgets[+n.dataset.tab];selected=0;draw()})
+  let v=b.holdout
+  el('cards').innerHTML=stat('需要复核的代码',num(b.used),'行 / '+num(b.maxLines),b.functions+' 个函数 · 占扫描范围 '+b.locPct.toFixed(4)+'%',false)+
+    (R.observed?stat('入选项合计占比',fmt(b.share),'',R.metric,true):stat('静态候选',num(R.eligible),'处','缺少执行频率和耗时数据',true))+
+    (v?stat('保留窗口覆盖',fmt(v.validation),'',v.found+' / '+v.count+' 个前序候选在末窗可见',false):
+       R.observed?stat('已映射占比',fmt(R.mapped),'',R.windows.length+' 个窗口 · 未匹配项保留在分母',false):stat('具名定义占比',b.fnPct.toFixed(4)+'%','','按整段函数计算阅读量',false))
+  el('notice').textContent=R.compare?'这些数据来自 '+(R.windows[0].revision||'另一份源码')+'。请在当前版本重测。行号供定位，耗时占比不能换算成提速幅度。':R.observed?'只把性能记录当作候选依据。'+(R.matchedDigest?'已核对清单摘要。':'采样与源码版本未核对。')+'修改前要确认实际分支与结果约束。':'没有实测数据。这里按循环和内部操作筛查可能值得采样的位置，无法断定实际瓶颈。'
+  el('listtitle').textContent=(R.observed?'优先复核':'建议先采样')+' · '+b.functions
+  el('listunit').textContent=R.observed?'按占比排序':'按结构线索排序'
+  el('below').textContent=(R.observed?'条长相对于首项。未列入不代表未执行。':'先取真实负载的样本。')+'同一报告切换预算时编号不变。'
+  const omitted=[...b.excluded.map(x=>({f:R.candidates.find(c=>c.id===x.id),reason:x.why})),...R.deferred.map(f=>({f,reason:f.causes.join('、')}))].filter(x=>x.f)
+  let ex=''
+  if(R.observed)ex+='<details class="card additional"><summary>采样范围与映射依据</summary><p class="hint">'+h(R.warning)+'</p>'+
+    table(['窗口','采集摘要','已报告','映射到源码'],R.windows.map(w=>[w.label,w.source,fmt(w.reported),fmt(w.mapped)]))+
+    (R.windows[0]?.recordsHash?table(['窗口','启动次数','设备忙碌','内核','复制','空隙'],R.windows.map(w=>[w.label,num(w.kernelStarts),fmt(w.gpuBusy),fmt(w.kernelShare),fmt(w.accounting.copy*100/w.total),fmt(w.accounting.idle*100/w.total)])):'')+
+    (v?'<p>只用前序窗口选取 '+v.count+' 项，冻结清单后检查最后窗口。前序合计 '+fmt(v.train)+'，末窗 '+fmt(v.validation)+'。'+(v.same?'与全部窗口选出的集合相同。':'与全窗口清单不同。')+'</p>':'')+
+    (R.unmatched.length?table(['未归属记录','占比'],R.unmatched.map(x=>[x.name,fmt(x.share)])):'')+'</details>'
+  if(omitted.length)ex+='<details class="card additional"><summary>其他候选与排除原因 · '+omitted.length+'</summary>'+table(['函数','位置','行数','占比','原因'],omitted.map(x=>[x.f.symbol,x.f.file+':'+x.f.line,x.f.size,fmt(x.f.share),x.reason]))+'</details>'
+  el('extra').innerHTML=ex
+  el('footer').textContent='按纳入分析的物理行数统计，含注释与空白。具名函数的重叠行只计一次。语法恢复涉及 '+num(R.summary.recovered)+' 个定义，无法取名 '+num(R.summary.unidentified)+' 个，解析失败 '+R.summary.parseErrors+' 个文件。清单 '+R.summary.digest.slice(0,16)+' · '+new Date(R.created).toLocaleString('zh-CN',{hour12:false})
+  const max=b.selected[0]?.share||1
+  el('list').innerHTML=b.selected.map((f,i)=>'<button class="pick" data-id="'+i+'" aria-pressed="'+(i===selected)+'"><span class="n">'+pad(f.number)+'</span><strong>'+h(f.symbol)+'</strong><span class="pct">'+(R.observed?fmt(f.share):'待测')+'</span>'+(R.observed?'<span class="track"><div class="bar" style="width:'+(100*f.share/max)+'%"></div></span>':'<small>'+h(f.file.split('/').at(-1))+'</small>')+'<small>'+f.size+' 行</small></button>').join('')
+  el('list').querySelectorAll('button').forEach(n=>n.onclick=()=>{selected=+n.dataset.id;show();if(window.innerWidth<741)el('details').scrollIntoView({behavior:'smooth'})})
+  show()
+}
+function show(){
+  const f=b.selected[selected],p=el('details')
+  el('list').querySelectorAll('button').forEach(btn=>btn.setAttribute('aria-pressed',String(+btn.dataset.id===selected)))
+  if(!f){p.innerHTML='<h2>没有符合条件的函数</h2><p>核对映射和采样版本，或扩大整段函数的行数预算。小项目可使用 --lines 200。</p>';return}
+  let s='<section><div class="row">'+plain('',pad(f.number)+' · '+f.match.join(' / '))+'<div class="control"><button id="copyFile" class="action subtle">复制位置</button><button id="copy" class="action">复制讨论问题</button></div></div>'+
+      '<h2>'+h(f.symbol)+'</h2><div class="hint mono">'+h(f.file)+':'+f.start+'–'+f.end+'</div><textarea id="manual" aria-label="手动复制" hidden readonly></textarea>'
+  if(R.compare)s+='<div class="meta">'+plain(f.state==='surroundings'?'warn':'',f.state==='surroundings'?'函数体相同，所在文件有修改':'目标文件与采集版相同')+'</div>'
+  s+='<div class="facts">'+(R.observed?field('活动占比',fmt(f.share)):'')+(f.instances?field(f.cuda?'内核启动次数':'观测次数',num(f.starts??f.instances)):'')+(f.averageUs!=null?field('每条可见记录',f.averageUs.toFixed(2)+' μs'):'')+(R.observed?field('命中窗口',f.support+' / '+R.windows.length):field('最深循环',f.nested+' 层'))+'</div></section>'
+  if(f.trials?.length){
+    const t=f.trials[0]
+    s+='<section class="explain"><p><b>'+h(t.verdict)+'</b>'+h(t.question)+'</p><p><b>独立微基准</b>'+h('L'+t.site+' · '+t.shape+' · '+t.width+' 列 · 对照 '+t.control+' → 候选 '+t.variant)+'</p><p>'+h('中位 '+t.controlUs+' → '+t.variantUs+' μs，'+(t.reduction>=0?'耗时下降 ':'耗时增加 ')+Math.abs(t.reduction).toFixed(2)+'%。'+t.faster+'/'+t.count+' 组更快。'+(t.different?'逐位不同的输出元素有 '+num(t.different)+' / '+num(t.elements)+'，最大绝对误差 '+t.maxAbs+'。':'样本内逐位一致。'))+'</p><p class="hint">历史实验按参数对应到调度点，未参与排序。不能据此推算整机收益。</p></section>'
+    s+=more('配对数据与其他实验 · '+f.trials.length+' 组',f.trials.map(t=>'<p><b>'+h('L'+t.site+' · '+t.width+' 列 · '+t.shape+' · '+t.control+' → '+t.variant)+'</b></p>'+table(['组','对照 μs','候选 μs','逐位不同','最大绝对误差'],t.pairs.map((q,i)=>[i+1,q.controlUs,q.variantUs,num(q.different)+' / '+num(q.elements),q.maxAbs]))+'<p>'+h(t.verdict)+' · '+h(t.question)+'</p>').join(''))
+  }else s+='<section class="explain"><p><b>人工取舍</b>'+h(f.advice[0])+'</p><p><b>怎样验证</b>'+h(f.advice[1])+'</p></section>'
+  s+='<section><h3>从这几行开始读</h3>'+f.anchors.map(a=>'<div class="anchor"><span class="ln">L'+a.line+'</span><span>'+h(a.kind)+'</span>'+(a.code?'<code>'+h(a.code)+'</code>':'')+'</div>').join('')+'</section>'
+  if(f.recovered)s+='<p class="hint">'+(f.rangeChecked?'语法树有恢复节点，已复核 CUDA 函数名和大括号边界。':'语法树有恢复节点，需人工核对范围。')+'</p>'
+  if(f.crossChecks?.length)s+=more('交叉核对 · 源码线索',f.crossChecks.map(a=>'<div class="anchor"><span class="ln">L'+a.line+'</span><span>'+h(a.kind)+(a.scope?' · 外层 '+h(a.scope):'')+'</span>'+(a.code?'<code>'+h(a.code)+'</code>':'')+'</div>').join(''))
+  if(f.byWidth)s+=more('分并发查看 · 仅作对照',table(['并发','窗口数','活动占比'],f.byWidth.map(x=>[x.width+' 路',x.count,x.share==null?'未见':fmt(x.share)]))+'<p class="hint">每档独立统计。输入和窗口数也有区别，不可据此推断因果。</p>')
+  if(f.shares.length)s+=more('分窗口明细',table(['窗口','占比'],f.shares.map((n,i)=>[R.windows[i].label,fmt(n)])))
+  if(f.observedLines.length)s+=more('采样行明细',table(['采样行','占全体'],f.observedLines.map(x=>['L'+x.line,fmt(x.weight)])))
+  if(f.variants?.length)s+=more('已观测的模板实例 · 包含在上方占比中',table(['量化类型','其他模板实参','可见窗口','占比'],f.variants.map(x=>[x.type,x.args.slice(1).join(', '),x.seen,fmt(x.share)])))
+  if(f.callers.length)s+=more('样本中的上层调用',table(['符号','样本占比'],f.callers.map(x=>[x.symbol,fmt(x.weight)])))
+  if(f.references.length)s+=more('同文件静态引用 · '+f.references.length+' 处，需确认执行分支',table(['位置','外层符号','线索'],f.references.slice(0,25).map(x=>['L'+x.line,x.scope,x.launch?'启动位置':'源码引用'])))
+  p.innerHTML=s
+  el('copy').onclick=()=>copy(f.question)
+  el('copyFile').onclick=()=>copy(f.file+':'+f.line)
+}
+async function copy(value){
+  const a=el('manual')
+  try{await navigator.clipboard.writeText(value);a.hidden=true;const c=el('copied');c.textContent='已复制';c.hidden=false;clearTimeout(timer);timer=setTimeout(()=>c.hidden=true,1700)}
+  catch{a.value=value;a.hidden=false;a.focus();a.select()}
+}
+draw()
+</script>
+</body></html>
