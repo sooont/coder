@@ -1,4 +1,4 @@
-"""Native line-aware source viewer, bounded draft editor and input composer."""
+"""Read-only source preview and the shared chat composer."""
 
 from __future__ import annotations
 
@@ -9,14 +9,14 @@ from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
-    QKeyEvent,
     QPainter,
     QSyntaxHighlighter,
     QTextCharFormat,
     QTextCursor,
+    QTextDocument,
     QTextFormat,
 )
-from PySide6.QtWidgets import QPlainTextEdit, QTextEdit, QWidget
+from PySide6.QtWidgets import QPlainTextDocumentLayout, QPlainTextEdit, QTextEdit, QWidget
 
 from .style import MINT
 
@@ -99,19 +99,14 @@ class LineArea(QWidget):
 
 
 class Code(QPlainTextEdit):
-    request = Signal()
-    accept_suggestion = Signal()
-    ignore_suggestion = Signal()
-    preview = Signal()
     range_changed = Signal(int, int)
 
-    def __init__(self, *, writable=False, numbered=True):
+    def __init__(self, *, numbered=True):
         super().__init__()
         self.base = self.anchor = 1
         self.numbered = numbered
-        self.offer = False
         self.setObjectName("code")
-        self.setReadOnly(not writable)
+        self.setReadOnly(True)
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.setFont(QFont("Consolas", 11))
         self.setStyleSheet(
@@ -186,7 +181,7 @@ class Code(QPlainTextEdit):
 
     def update_selection(self):
         extra = QTextEdit.ExtraSelection()
-        extra.format.setBackground(QColor("#20312f" if not self.isReadOnly() else "#1c2b36"))
+        extra.format.setBackground(QColor("#1c2b36"))
         extra.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
         extra.cursor = self.textCursor()
         extra.cursor.clearSelection()
@@ -207,41 +202,12 @@ class Code(QPlainTextEdit):
             self.horizontalScrollBar().setValue(0)
         return True
 
-    def replace_lines(self, first, last, after):
-        if not self.select(first, last, center=False):
-            return
-        cursor = self.textCursor()
-        cursor.beginEditBlock()
-        cursor.insertText(after)
-        cursor.endEditBlock()
-        self.setTextCursor(cursor)
-        self.ensureCursorVisible()
-
-    def keyPressEvent(self, event: QKeyEvent):
-        if not self.isReadOnly():
-            key = event.key()
-            if event.modifiers() & MOD.ControlModifier:
-                if key in (K.Key_Enter, K.Key_Return):
-                    self.request.emit()
-                    return
-                if key == K.Key_S:
-                    self.preview.emit()
-                    return
-            if key == K.Key_Tab and not event.modifiers() and self.offer:
-                self.accept_suggestion.emit()
-                return
-            if key == K.Key_Escape:
-                self.ignore_suggestion.emit()
-                return
-        super().keyPressEvent(event)
-
 
 class Composer(QPlainTextEdit):
     submitted = Signal()
     complete = Signal()
     accept_suggestion = Signal()
     preview = Signal()
-    edited = Signal()
     stopped = Signal()
     focused = Signal(bool)
 
@@ -250,11 +216,32 @@ class Composer(QPlainTextEdit):
         self.setObjectName("composerText")
         self.preedit = False
         self.drafting = self.offer = False
+        self.parked = None
         self.setMinimumHeight(68)
         self.setMaximumHeight(180)
         self.setTabChangesFocus(True)
-        self.document().contentsChanged.connect(self.adjust)
+        self.textChanged.connect(self.adjust)
         self.adjust()
+
+    def begin_reply(self):
+        """Reuse the composer without disturbing the draft's undo stack or cursor."""
+        doc = self.document()
+        doc.setParent(self)
+        self.parked = doc, self.textCursor(), self.verticalScrollBar().value()
+        reply = QTextDocument(self)
+        reply.setDocumentLayout(QPlainTextDocumentLayout(reply))
+        self.setDocument(reply)
+        self.setFocus()
+
+    def end_reply(self):
+        reply = self.document()
+        doc, cursor, scroll = self.parked
+        self.setDocument(doc)
+        self.setTextCursor(cursor)
+        self.verticalScrollBar().setValue(scroll)
+        self.parked = None
+        reply.deleteLater()
+        self.setFocus()
 
     def adjust(self):
         count = max(self.blockCount(), int(self.document().size().height()))
@@ -320,7 +307,7 @@ class Composer(QPlainTextEdit):
                     self.preview.emit()
                     return
             if (
-                not self.drafting
+                (not self.drafting or self.parked)
                 and event.key() in (K.Key_Enter, K.Key_Return)
                 and not event.modifiers() & MOD.ShiftModifier
             ):

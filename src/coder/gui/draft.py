@@ -30,11 +30,11 @@ class DraftController(QObject):
         self.editor = window.input
         self.selection: Selection | None = None
         self.proposal = self.snapshot = self.previewed = None
-        self.local = self.muted = self.applying = False
+        self.local = self.applying = False
         self.history = []
         self.target = None
         self.saved_text = ""
-        self.question = ""
+        self.question = self.followup = ""
         self.title = label("", "codeTitle")
         self.title.setMinimumWidth(1)
         self.copy = button("", self.copy_text, "copy", hint="复制当前聊天框草稿")
@@ -78,7 +78,7 @@ class DraftController(QObject):
 
     @property
     def dirty(self):
-        return self.selection and self.editor.raw() != self.selection.text
+        return bool(self.selection and (self.editor.parked or self.editor.raw() != self.selection.text))
 
     def start(self, selection=None):
         w = self.window
@@ -122,6 +122,8 @@ class DraftController(QObject):
         self.editor.setFocus()
 
     def leave(self, *, clear=False):
+        if self.editor.parked:
+            self.end_reply()
         self.reset()
         w = self.window
         was_bound = self.selection is not None
@@ -142,18 +144,52 @@ class DraftController(QObject):
         self.editor.setFocus()
 
     def reset_attachment(self):
-        self.question = ""
-        button = self.window.attach_btn
-        button.setVisible(not self.selection or 0 < len(self.saved_text.strip()) <= 900)
-        button.setText("附上原话" if self.selection else "")
-        button.setToolTip(self.saved_text if self.selection else "引用选区或项目目录")
+        self.question = self.followup = ""
+        self.refresh_attachment()
+
+    def refresh_attachment(self):
+        saved = self.saved_text.strip()
+        if not self.selection:
+            text, hint = "", "引用选区或项目目录"
+        elif self.editor.parked:
+            text, hint = "返回草稿", "取消本次补充    Esc"
+        elif self.followup:
+            text, hint = "回答问题", self.followup
+        elif self.question:
+            text, hint = "已附说明 ×", self.question
+        elif saved:
+            text, hint = "附上原话", saved
+        else:
+            text, hint = "补充意图", "保留代码，在这里说清楚你想怎么改"
+        attach = self.window.attach_btn
+        attach.setText(text)
+        attach.setToolTip(hint)
+        attach.setAccessibleName(text or hint)
+        attach.setFixedWidth(attach.fontMetrics().horizontalAdvance(text) + 42 if text else 30)
 
     def toggle_question(self):
-        if self.question:
-            self.reset_attachment()
+        if self.window.busy or not self.selection:
+            return
+        if self.editor.parked:
+            self.end_reply()
+            return
+        self.reset()
+        if not self.followup and (self.question or self.saved_text.strip()):
+            self.question = "" if self.question else self.saved_text.strip()
         else:
-            self.question = self.saved_text.strip()
-            self.window.attach_btn.setText("已附原话 ×")
+            self.editor.begin_reply()
+            self.save.hide()
+            self.editor.setPlaceholderText("写下你的想法，Enter 发送，Esc 回到代码…")
+            self.window.keys.setText("Enter 发送    Esc 返回草稿")
+        self.refresh_attachment()
+
+    def end_reply(self):
+        self.editor.end_reply()
+        self.save.setVisible(not self.window.project.remote)
+        self.editor.setPlaceholderText("伪代码、自然语言和半成品都可以，Ctrl+Enter 补齐…")
+        self.window.set_discuss(False)
+        self.refresh_attachment()
+        self.window.show_context()
 
     def reset(self):
         if self.pending:
@@ -167,10 +203,12 @@ class DraftController(QObject):
         self.actions.hide()
 
     def changed(self):
-        if self.applying:
+        if self.applying or self.editor.parked:
             return
+        if self.followup:
+            self.followup = ""
+            self.refresh_attachment()
         self.reset()
-        self.muted = False
         text = self.editor.raw()
         if not text or self.editor.preedit or self.window.busy:
             return
@@ -219,7 +257,6 @@ class DraftController(QObject):
 
     def ignore(self):
         self.reset()
-        self.muted = True
         self.window.show_context()
         self.editor.setFocus()
 
@@ -227,6 +264,20 @@ class DraftController(QObject):
         w = self.window
         if w.busy:
             return
+        response = ""
+        if self.editor.parked:
+            reply = self.editor.raw().strip()
+            if not reply:
+                w.notice("写一句补充说明，或按 Esc 回到代码。")
+                return
+            question = "\n".join(filter(None, (self.question, self.followup, reply)))
+            if w.profile and chat.estimate(question) >= w.profile.input_limit:
+                w.notice("补充说明超出当前模型上下文，请先缩短。")
+                return
+            if self.followup:
+                response = reply
+            self.question, self.followup = question, ""
+            self.end_reply()
         text = self.editor.raw()
         if not text.strip():
             w.notice("在聊天框写一两行想法或伪代码，再按 Ctrl+Enter。")
@@ -253,16 +304,16 @@ class DraftController(QObject):
         p, profile, mode = w.project, w.profile, w.mode
         context = w.context() if not selection else chat.Context()
         prior = [] if self.target else w.turns + self.history
-        if again:
+        if again and not selection:
             prior.append(chat.Turn("再推敲一次", "请核对最容易遗漏的输入和原建议的最小反例。", ""))
         caption = selection.label if selection else "聊天框补齐"
         question = self.question
         if again and selection:
-            question = "请核对一个最小反例和验证方法。\n" + question[:850]
+            question = "请核对一个最小反例和验证方法。\n" + question
         if self.target:
             caption = f"仅所选行 · L{self.target[0]}–{self.target[1]}"
         w.notice_bar.hide()
-        w.transcript.begin(f"{question}\n\n{text}" if question else text, caption)
+        w.transcript.begin(response or (f"{question}\n\n{text}" if question else text), caption)
         w.send_state(True)
 
         def work(cancel, _):
@@ -302,6 +353,10 @@ class DraftController(QObject):
             self.history = self.history[-3:]
         if change:
             self.offer(change)
+        elif self.selection and tip.needs_input:
+            self.followup = tip.note
+            self.refresh_attachment()
+            w.scope_label.setText("点「回答问题」，草稿会保留")
         w.transcript.bottom()
         self.editor.setFocus()
 
@@ -319,6 +374,9 @@ class DraftController(QObject):
 
     def preview(self):
         w = self.window
+        if self.editor.parked:
+            w.notice("当前是补充说明，按 Esc 返回代码后再预览。")
+            return
         if not self.selection or not isinstance(w.project, Local):
             w.notice("这段内容只在聊天框中。写入本机文件需要先明确选择行号。")
             return

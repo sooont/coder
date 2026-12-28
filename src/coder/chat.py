@@ -9,7 +9,15 @@ from urllib.parse import urlsplit
 
 from . import model
 from .config import Cancelled, require
-from .editing import STYLE_GUIDE, Advice, Selection, advice_messages, parse_advice
+from .editing import (
+    REVIEW_SCHEMA,
+    STYLE_GUIDE,
+    Advice,
+    Selection,
+    advice_messages,
+    parse_advice,
+    structured_tip,
+)
 from .history import Turn
 from .profiles import LOOPBACK, Profile
 from .workspace import Local, Page, Project, Source
@@ -153,16 +161,21 @@ def advise(
 ) -> Advice:
     require(project.drafts, "这个连接仅允许浏览和显式引用。")
     first = base or sel.first
-    prompt = advice_messages(sel, draft, question, first=first)
+    prompt = advice_messages(sel, draft, question, first=first, structured=profile.structured)
     require(
         sum(estimate(row["content"]) for row in prompt) + 96 <= profile.input_limit,
         "选区超过当前模型输入预算，请缩短草稿。",
     )
     sel.verify(project)
-    answer = model.complete(profile, prompt, mode, cancel=cancel)
+    schema = REVIEW_SCHEMA if profile.structured else None
+    answer = model.complete(profile, prompt, mode, cancel=cancel, schema=schema)
     if cancel and cancel.is_set():
         raise Cancelled()
-    tip = review_answer(profile, prompt, answer, draft, first, mode, cancel)
+    tip = (
+        structured_tip(answer, draft, first)
+        if schema
+        else review_answer(profile, prompt, answer, draft, first, mode, cancel)
+    )
     sel.verify(project)
     return tip
 

@@ -22,8 +22,9 @@ On Windows, `.\Install-Python.ps1` creates its own environment and shortcuts. Wi
 
 1. In model settings, enter a Chat Completions base URL, model ID and optional key. Use `python -m coder doctor --probe` for a short live check.
 2. Write directly in chat. Press **Ctrl+Enter** to complete an idea. Select lines to restrict the request. **Tab** accepts into the same input, **Esc** dismisses, **Ctrl+Z** undoes.
-3. To edit a file, select lines in the right pane and click **我来写**. **Ctrl+S** previews a diff in chat. Only the confirmation button writes the selected range on the local machine. SSH projects remain read-only.
-4. Use the lock icon to protect a selection and optionally attach a maintenance note. This guard applies to saves and undo in this native installation. Other applications retain their own file permissions.
+3. To edit a file, select lines in the right pane and click **我来写**. Use **补充意图** to explain what you want or **回答问题** to answer a clarification in place. Your draft, cursor and undo history stay intact.
+4. A review can recommend keeping the original. Each actionable suggestion covers one span of at most six lines before and after. **Ctrl+S** previews a diff in chat. Only the confirmation button writes to a local file. SSH projects remain read-only.
+5. Use the lock icon to protect a selection and optionally attach a maintenance note. This guard applies to saves and undo in this native installation. Other applications retain their own file permissions.
 
 For a first command-line session try
 

@@ -361,6 +361,11 @@ class Window(QMainWindow):
         )
 
     def set_project(self, project, *, session="", question=""):
+        if self.draft.dirty:
+            self.notice("请先保存或退出当前选区，再切换项目。")
+            return False
+        if self.draft.selection:
+            question = self.draft.saved_text
         self.stop()
         self.draft.leave()
         self.jobs.stop_all()
@@ -390,6 +395,7 @@ class Window(QMainWindow):
         self.load_session(session)
         self.fill(question)
         self.show_context()
+        return True
 
     def project_menu(self):
         entries = [
@@ -425,9 +431,10 @@ class Window(QMainWindow):
             self.notice("请使用 CODER_SOURCE 注册源码目录。")
             return
         text = self.input.toPlainText()
-        self.set_project(
+        if not self.set_project(
             Local(self.path_source), question="" if source_question(text) == "location" else text
-        )
+        ):
+            return
         self.explorer.show()
         self.explorer.reveal("src/coder/__main__.py")
         self.notice("已打开本机 Coder 源码。", [("复制路径", self.copy_source)])
@@ -441,6 +448,9 @@ class Window(QMainWindow):
         self.set_project(root, question=self.input.toPlainText())
 
     def open_site(self, site, remainder=None, hint=None):
+        if self.draft.dirty:
+            self.notice("请先保存或退出当前选区，再切换项目。")
+            return
         if site.choose:
             self.explorer.show()
             initial = self.input.raw()
@@ -461,7 +471,9 @@ class Window(QMainWindow):
         except CoderError as exc:
             self.notice(str(exc))
             return
-        self.set_project(project, question=self.input.toPlainText() if remainder is None else remainder)
+        question = self.input.toPlainText() if remainder is None else remainder
+        if not self.set_project(project, question=question):
+            return
         self.explorer.show()
         if hint:
             self.explorer.reveal(hint.path, hint.first, hint.last)
@@ -507,6 +519,9 @@ class Window(QMainWindow):
                 self.sessions.setCurrentItem(item)
 
     def open_session(self, item):
+        if self.draft.dirty:
+            self.notice("请先保存或退出当前选区，再切换会话。")
+            return
         self.load_session(item.data(DATA))
 
     def load_session(self, session):
@@ -708,6 +723,9 @@ class Window(QMainWindow):
 
     def escape(self):
         self.when_ready = ""
+        if self.input.parked:
+            self.draft.end_reply()
+            return
         if self.settings_form:
             self.settings_form.dismiss()
             return

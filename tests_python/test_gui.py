@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QDialog, QPlainTextEdit
 
 from coder import chat
 from coder.editing import Advice, Proposal, Selection
-from coder.gui.editor import Code
+from coder.gui.editor import Code, Composer
 from coder.gui.jobs import Jobs
 from coder.gui.style import setup
 from coder.gui.window import Window
@@ -211,6 +211,63 @@ def test_review_excludes_unsent_chat(window, qtbot, monkeypatch):
     assert window.input.raw() == "private unsent thought"
 
 
+def test_answer_in_same_composer_preserves_code_and_undo(window, project, qtbot, monkeypatch):
+    review = []
+
+    def assess(p, profile, sel, text, question, *args, **kwargs):
+        review.append((text, question))
+        if not question:
+            return Advice("空列表时该返回什么？", needs_input=True)
+        return Advice("已确认空输入。", Proposal(2, 2, text.splitlines()[1], "    return 0"))
+
+    monkeypatch.setattr(chat, "advise", assess)
+    d = make_draft(window)
+    editor = d.editor
+    original = editor.raw()
+    editor.insertPlainText("  # human")
+    authored = editor.raw()
+    pos = editor.textCursor().position()
+    d.request()
+    qtbot.waitUntil(lambda: not window.busy)
+    assert window.attach_btn.text() == "回答问题" and not d.proposal
+    assert window.attach_btn.width() >= window.attach_btn.fontMetrics().horizontalAdvance("回答问题")
+    window.attach_btn.click()
+    assert editor.parked and editor.raw() == "" and d.dirty
+    assert len([e for e in window.findChildren(QPlainTextEdit) if not e.isReadOnly()]) == 1
+    editor.insertPlainText("空列表返回零")
+    qtbot.keyClick(editor, K.Key_S, M.ControlModifier)
+    assert not d.previewed and not d.save.isVisible()
+    qtbot.keyClick(editor, K.Key_Return)
+    qtbot.waitUntil(lambda: not window.busy)
+    assert not editor.parked and editor.raw() == authored and editor.textCursor().position() == pos
+    assert review == [(authored, ""), (authored, "空列表时该返回什么？\n空列表返回零")]
+    assert window.transcript.messages[-2][1] == "空列表返回零"
+    assert d.proposal and d.save.isVisible()
+    qtbot.keyClick(editor, K.Key_Tab)
+    assert editor.raw().endswith("    return 0")
+    editor.undo()
+    assert editor.raw() == authored
+    editor.undo()
+    assert editor.raw() == original
+    assert Selection(project.read("src/calc.py"), 1, 2).text == original
+    d.leave(clear=True)
+
+
+def test_cancel_explanation_restores_selection_and_prevents_switch(window, qtbot, tmp_path):
+    d = make_draft(window)
+    editor = d.editor
+    original = editor.raw()
+    editor.selectAll()
+    window.attach_btn.click()
+    editor.insertPlainText("还没有发出的想法")
+    window.open_local(tmp_path)
+    assert editor.parked and window.project.root != tmp_path
+    assert not window.busy
+    qtbot.keyClick(editor, K.Key_Escape)
+    assert editor.raw() == original and editor.textCursor().hasSelection()
+    assert not d.question and not editor.parked and not d.dirty
+
+
 def test_inert_chat_and_shared_history(window, qtbot, monkeypatch):
     captured = []
 
@@ -290,12 +347,18 @@ def test_source_question_locally_resolved(window, project):
 
 
 def test_code_gutter_handles_non_bmp_characters(qtbot):
-    editor = Code(writable=True)
-    qtbot.addWidget(editor)
-    editor.load("🍀\n第二行\nthird", "fn.py", 4)
-    assert editor.select(4, 5) and editor.selected() == (4, 5)
-    editor.replace_lines(5, 5, "中")
-    assert editor.toPlainText() == "🍀\n中\nthird"
+    preview = Code()
+    qtbot.addWidget(preview)
+    original = "🍀\n第二行\nthird"
+    preview.load(original, "fn.py", 4)
+    assert preview.select(4, 5) and preview.selected() == (4, 5)
+    qtbot.keyClick(preview, K.Key_Delete)
+    assert preview.isReadOnly() and preview.toPlainText() == original
+    chat_input = Composer()
+    qtbot.addWidget(chat_input)
+    chat_input.setPlainText(original)
+    chat_input.apply(Proposal(5, 5, "第二行", "中"), 4)
+    assert chat_input.raw() == "🍀\n中\nthird"
 
 
 def test_choose_remote_inside_file_panel(window, qtbot, monkeypatch):

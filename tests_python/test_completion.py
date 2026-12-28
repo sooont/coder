@@ -1,10 +1,11 @@
 import json
+from dataclasses import replace
 
 import pytest
 
 from coder import chat, model
-from coder.completion import local_hint, normalize_scratch, structured_tip
-from coder.editing import Selection, parse_advice
+from coder.completion import local_hint, normalize_scratch
+from coder.editing import Selection, parse_advice, structured_tip
 
 
 @pytest.mark.parametrize(
@@ -75,3 +76,66 @@ def test_do_not_promote_rejected_advice(project, profile, monkeypatch):
     sel = Selection(project.read("src/calc.py"), 1, 2)
     advice = chat.advise(project, profile, sel, sel.text, "")
     assert not advice.proposal and "放弃" in advice.note
+
+
+def test_structured_review_preserves_decision_and_scope(project, profile, monkeypatch):
+    sel = Selection(project.read("src/calc.py"), 1, 2)
+    body = {
+        "decision": "edit",
+        "note": "核对空列表。",
+        "first": 1,
+        "last": 2,
+        "replacement": "def average(values):\n    return sum(values)/len(values) if values else 0",
+    }
+    calls = []
+
+    def reply(p, messages, mode, *, cancel, schema):
+        calls.append(messages)
+        assert schema["properties"]["decision"]["enum"] == ["keep", "ask", "edit"]
+        assert "untouched" not in messages[1]["content"]
+        return json.dumps(body)
+
+    monkeypatch.setattr(model, "complete", reply)
+    profile = replace(profile, structured=True)
+    answer = chat.advise(project, profile, sel, sel.text, "空列表要返回零")
+    assert answer.proposal.span == "L2"
+    assert answer.proposal.apply(sel.text, 1) == body["replacement"]
+    assert len(calls) == 1
+    assert project.read(sel.source.rel).version == sel.source.version
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"decision": "keep"},
+        {"decision": "ask"},
+        {"decision": "other"},
+        {"note": ""},
+        {"first": True},
+        {"first": 0},
+        {"last": 2},
+        {"last": "1"},
+        {"replacement": "pass\n" * 7},
+        {"replacement": "x\u202ey"},
+        {"replacement": "```python\nx\n```"},
+        {"extra": "second edit"},
+    ],
+)
+def test_structured_review_refuses_invalid_or_unneeded_replacements(fields):
+    body = {"decision": "edit", "note": "核对。", "first": 1, "last": 1, "replacement": "new"}
+    assert structured_tip(json.dumps(body | fields), "original", 1).proposal is None
+
+
+def test_structured_scratch_never_infers_a_multiline_target():
+    body = json.dumps({"note": "保留", "replacement": "new"})
+    assert not structured_tip(body, "line one\nline two").proposal
+    assert not structured_tip(body, "original", 1).proposal
+
+
+@pytest.mark.parametrize("content", ["空列表应该返回什么？", "", "return None"])
+def test_misplaced_question_is_never_an_edit(content):
+    reply = {"decision": "ask", "note": "", "first": 0, "last": 0, "replacement": content}
+    answer = structured_tip(json.dumps(reply), "draft", 1)
+    assert answer.needs_input and answer.note.endswith("？") and not answer.proposal
+    if content.endswith("？"):
+        assert answer.note == content

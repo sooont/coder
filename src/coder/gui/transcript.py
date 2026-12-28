@@ -107,6 +107,8 @@ class Transcript(QScrollArea):
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.content, self.column = pane(pad=(26, 12, 26, 8), gap=12)
+        self.previous_end = 0
+        self.verticalScrollBar().rangeChanged.connect(self.follow_resize)
         self.setWidget(self.content)
         self.column.setAlignment(ALIGN.AlignTop)
         self.welcome, self.welcome_body = pane(gap=12)
@@ -207,6 +209,13 @@ class Transcript(QScrollArea):
         bar = self.verticalScrollBar()
         if force or bar.maximum() - bar.value() < 160:
             QTimer.singleShot(0, self.scroll_end)
+
+    def follow_resize(self, _, end):
+        """Keep a visible last message in view as the composer changes height."""
+        bar = self.verticalScrollBar()
+        if bar.value() >= self.previous_end - 1:
+            bar.setValue(end)
+        self.previous_end = end
 
     def scroll_end(self):
         self.verticalScrollBar().setValue(self.verticalScrollBar().maximum())

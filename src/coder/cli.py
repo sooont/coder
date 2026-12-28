@@ -49,7 +49,10 @@ def parser():
     setup.add_argument("--clear-key", action="store_true")
     setup.add_argument("--outline", action="store_true", help="为这个模型开启默认项目目录摘要")
     setup.add_argument(
-        "--structured", action="store_true", default=None, help="单行补齐使用 JSON Schema"
+        "--structured",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="单行补齐和选区评审使用 JSON Schema",
     )
     doctor = cmd("doctor", "检查连接和资源", False)
     doctor.add_argument("--probe", action="store_true", help="实际发一条短问题")

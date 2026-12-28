@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import ast
-import json
 import re
 from threading import Event
 
 from . import chat, model
 from .config import Cancelled, require
-from .editing import STYLE_GUIDE, Advice, Proposal
+from .editing import STYLE_GUIDE, Advice, Proposal, structured_tip
 from .history import Turn
 from .profiles import Profile
 
@@ -103,21 +102,6 @@ SCHEMA = {
     "required": ["note", "replacement"],
     "additionalProperties": False,
 }
-
-
-def structured_tip(answer: str, draft: str) -> Advice:
-    from .editing import parse_advice
-
-    try:
-        data = json.loads(answer)
-        note, code = data["note"], data["replacement"]
-        if not isinstance(note, str) or not note.strip() or not isinstance(code, str):
-            raise ValueError
-    except (KeyError, ValueError, TypeError):
-        return Advice("回复格式异常，请重试。")
-    if not code.strip() or "```" in note + code:
-        return Advice(note[:900])
-    return parse_advice(note.strip() + "\n```suggestion 1-1\n" + code.rstrip("\n") + "\n```", draft, 1)
 
 
 def normalize_scratch(answer: str, text: str) -> str:
