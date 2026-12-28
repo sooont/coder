@@ -27,7 +27,7 @@
     lastUsage = '',
     toastTimer,
     queryTimer,
-    stopped = false,
+    connection,
     isSending = false
   let activeFile = null,
     navigation = 0,
@@ -106,28 +106,51 @@
       if (seq === progressSeq) $('file-activity').hidden = true
     }
   }
-  async function request(name, args) {
+  async function request(name, args, signal) {
     const res = await fetch('/api/' + name, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-coder-session': token },
       body: JSON.stringify({ generation, ...args }),
+      signal,
     })
+    if (name === 'window' && res.ok) return res.text()
     const data = await res.json()
     if (!res.ok) throw new Error(data.error || '操作失败。')
     return data.result
   }
-  async function poll() {
-    let missed = 0
-    while (!stopped) {
+  async function trackWindow(signal) {
+    while (!signal.aborted) {
       try {
-        const next = await rpc('poll', { revision: session.revision, delta: true })
+        await request('window', {}, signal)
+      } catch {
+        // The state poll owns the reconnect notice. Never replay user actions.
+      }
+      if (!signal.aborted) await new Promise((resolve) => setTimeout(resolve, 2500))
+    }
+  }
+  function connectWindow() {
+    if (!session || (connection && !connection.signal.aborted)) return
+    connection = new AbortController()
+    trackWindow(connection.signal)
+    poll(connection.signal)
+  }
+  async function poll(signal) {
+    let missed = 0
+    while (!signal.aborted) {
+      try {
+        const next = await request('poll', { revision: session.revision, delta: true }, signal)
+        if (signal.aborted) return
         if (next.root && update(next) === false) update(await rpc('state'))
         if (missed > 3) showNotice()
         missed = 0
         await new Promise((resolve) => setTimeout(resolve, next.busy ? 65 : 180))
       } catch {
+        if (signal.aborted) return
         if (++missed > 3) {
-          $('notice').textContent = '窗口连接已断开。请运行 coder gui 重新连接。'
+          $('notice').textContent =
+            '与本机 Coder 断开，正在重连。若未恢复，请先复制草稿，再双击桌面 Coder 或运行 ' +
+            (session.remote ? 'coder gui --remote --last' : 'coder gui --last') +
+            '。'
           $('notice').hidden = false
         }
         await new Promise((resolve) => setTimeout(resolve, 1800))
@@ -2134,8 +2157,12 @@
     e.preventDefault()
     submit().catch(fault)
   })
-  window.addEventListener('pagehide', () => {
-    stopped = true
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) connectWindow()
+  })
+  window.addEventListener('pagehide', (event) => {
+    connection?.abort()
+    if (event.persisted) return
     fetch('/api/leave', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-coder-session': token },
@@ -2158,7 +2185,7 @@
     update(await rpc('state'))
     initialPanels()
     restoreLocation().catch(fault)
-    poll()
+    connectWindow()
     if (!settings.ready || fragment.includes('setup')) config()
     else enter('')
   }

@@ -5,6 +5,68 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 
+test('suspended pages keep the host alive and only the last disconnect starts the grace period', async (t) => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'coder-windows-'))
+  const original = process.env.CODER_HOME
+  const engine = process.env.CODER_ENGINE
+  process.env.CODER_HOME = path.join(temp, 'settings')
+  delete process.env.CODER_ENGINE
+  t.after(() => {
+    if (original === undefined) delete process.env.CODER_HOME
+    else process.env.CODER_HOME = original
+    if (engine !== undefined) process.env.CODER_ENGINE = engine
+    fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 })
+  })
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.now() })
+  const { start } = require('../lib/server.cjs')
+  const app = await start(temp)
+  t.after(app.close)
+  const post = (op, token = app.bootstrap.split('#')[1]) =>
+    fetch(app.origin + '/api/' + op, {
+      method: 'POST',
+      headers: { origin: app.origin, 'content-type': 'application/json', 'x-coder-session': token },
+      body: '{}',
+    })
+  const advance = (seconds) => {
+    for (let n = 0; n < seconds; n += 5) t.mock.timers.tick(5000)
+  }
+  async function open() {
+    const dropped = new Promise((resolve) =>
+      app.srv.once('request', (_req, res) => res.once('close', resolve))
+    )
+    const response = await post('window')
+    assert.equal(response.status, 200)
+    return async () => {
+      await response.body.cancel()
+      await dropped
+    }
+  }
+  assert.equal((await post('window', 'invalid')).status, 403)
+  const first = await open(),
+    second = await open()
+  advance(3600)
+  assert(app.srv.listening)
+  await first()
+  await (await post('leave')).json()
+  advance(3600)
+  assert(app.srv.listening)
+  await (await post('state')).json()
+  await second()
+  advance(220)
+  assert(app.srv.listening)
+  // Windows can jump forward hours across sleep. Give the UI time to resume.
+  t.mock.timers.setTime(Date.now() + 7200000)
+  t.mock.timers.tick(5000)
+  assert(app.srv.listening)
+  const reopened = await open()
+  await reopened()
+  await (await post('leave')).json()
+  advance(40)
+  assert(app.srv.listening)
+  advance(15)
+  assert(!app.srv.listening)
+})
+
 test('local window, header checks, isolated projects and stale actions', async () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'coder-web-'))
   const other = path.join(temp, 'second')

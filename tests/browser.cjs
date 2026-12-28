@@ -183,6 +183,17 @@ async function checkReadOnly(page, app, p) {
 async function main() {
   const p = await fixture()
   const app = await require('../lib/server.cjs').start(p.root)
+  let openWindows = 0
+  app.srv.on('request', (req, res) => {
+    if (req.url !== '/api/window') return
+    openWindows++
+    res.once('close', () => openWindows--)
+  })
+  const windowCount = async (expected) => {
+    for (let i = 0; i < 80 && openWindows !== expected; i++)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    assert.equal(openWindows, expected)
+  }
   let browser, page
   const errors = []
   async function screenshot(name) {
@@ -214,6 +225,15 @@ async function main() {
     await wait('.file-row')
     assert.equal(await el('#discuss').getAttribute('aria-pressed'), 'true')
     console.log('ready · OpenCode ACP')
+    await windowCount(1)
+    await el('#prompt').fill('保留草稿')
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })))
+    await windowCount(0)
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+    await windowCount(1)
+    assert.equal(await el('#prompt').inputValue(), '保留草稿')
+    assert.equal(p.requests.length, 0)
+    console.log('page suspension · reconnect once · draft intact · no automatic submission')
     await checkReadOnly(page, app, p)
     await click('.file-row[data-rel="sum.js"]')
     await click('#line-1 button')
@@ -383,6 +403,9 @@ async function main() {
     assert.equal(await el('#folder').inputValue(), p.root)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
     assert.deepEqual(errors, [])
+    await windowCount(1)
+    await page.close()
+    await windowCount(0)
     console.log('resume · stop · settings · narrow layout · OK')
   } catch (e) {
     console.error(
@@ -394,7 +417,7 @@ async function main() {
         tools: app.bench.items.map((x) => x.name || x.type),
       })
     )
-    if (page) await screenshot('failure')
+    if (page && !page.isClosed()) await screenshot('failure')
     throw e
   } finally {
     app.close()
