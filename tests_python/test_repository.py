@@ -375,9 +375,10 @@ def test_cli_uses_imported_profile_only_for_matching_project_and_scope(
 
     monkeypatch.setattr(model, "complete", answer)
     turn = chat.ask(project, profile, q, context, [])
-    assert "0.1% 阅读 2/3 行 · 权重 70.00%" in turn.context
+    assert "0.1% 阅读 2/3 行 · 合计权重 70.00%" in turn.context
     assert turn.refs == ("src/calc.py:1-2",)
-    assert len(prompts) == 1 and "实测采样" in prompts[0] and "70.00%" in prompts[0]
+    assert len(prompts) == 1 and "实测采样" in prompts[0] and "70.00%" not in prompts[0]
+    assert "`average` 单项 70.00%" in turn.answer
     assert (
         "untouched" not in prompts[0] and source.name not in prompts[0] and "other.py" not in prompts[0]
     )
@@ -416,3 +417,43 @@ def test_sample_weights_never_enter_unrelated_answers(project, profile, monkeypa
     monkeypatch.setattr(model, "complete", answer)
     chat.ask(project, profile, "你好", context, [])
     assert len(prompts) == 1 and "123457" not in prompts[0] and source.name not in prompts[0]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        "平均值函数独占了 70% 的时间。",
+        "",
+        "先复用固定输入，记录每轮的耗时。",
+        "在 1% 阅读上限下核对 average。\n\n先测空列表，再看非空列表。",
+    ],
+)
+def test_local_numbers_are_authoritative_including_during_stream(
+    project, profile, monkeypatch, tmp_path, response
+):
+    put(project, "second.py", "def add(x):\n    return x + 1\n" + "# padding\n" * 500)
+    f = tmp_path / "two.csv"
+    f.write_text("file,line,weight\nsrc/calc.py,2,55\nsecond.py,2,15\nother.py,2,30\n")
+    context = chat.repo_context(project, full=True, samples=Samples.load(project, f))
+
+    def answer(_, messages, mode, on_chunk, cancel):
+        on_chunk("尚未核对，错误的权重 88%")
+        assert "55.00%" not in str(messages)
+        if not response:
+            raise CoderError("offline")
+        return response
+
+    monkeypatch.setattr(model, "complete", answer)
+    chunks = []
+    t = chat.ask(project, profile, "按采样看 Python 的 1% 热点", context, [], on_chunk=chunks.append)
+    assert "".join(chunks) == t.answer
+    assert "88%" not in "".join(chunks)
+    assert "合计权重 70.00%" in t.answer
+    assert "`average` 单项 55.00%" in t.answer and "`add` 单项 15.00%" in t.answer
+    assert "独占" not in t.answer
+    if not response:
+        assert "暂时不能提供分析" in t.answer
+    if response.startswith("先复用"):
+        assert response in t.answer
+    if "先测空列表" in response:
+        assert "先测空列表" in t.answer and "上限下核对" not in t.answer

@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 
 from . import model, symbols
 from .config import Cancelled, CoderError, require
-from .focus import Samples, scan
+from .focus import Hotspot, Samples, scan
 from .intent import file_hint
 from .repository import TEST, Inventory, check, language, requested_languages
 from .workspace import Local, Source, relative
@@ -170,6 +170,8 @@ class Research:
     cache_size: int = 0
     samples: Samples | None = field(default=None, kw_only=True, repr=False)
     coverage: list[str] = field(default_factory=list, init=False)
+    figures: list[str] = field(default_factory=list, init=False)
+    measured_files: dict[str, Hotspot] = field(default_factory=dict, init=False)
 
     def __post_init__(self):
         self.paths = sorted(self.inventory.paths, key=_priority)
@@ -249,6 +251,9 @@ class Research:
         return True
 
     def verify(self):
+        for hit in self.measured_files.values():
+            check(self.cancel)
+            hit.verify(self.project)
         checked = set()
         for ref, version in self.refs.items():
             check(self.cancel)
@@ -383,9 +388,11 @@ class Research:
                 + result.warning
             )
             if samples:
-                self.add(
-                    f"这个范围内的函数映射到总权重的 {result.mapped:.2f}%。占比指本次导入的采样权重，不能推断端到端加速比。"
+                self.figures.append(
+                    f"**{scope} · {tests} · {result.lines:,} 行**　按导入的采样权重排序。"
                 )
+                if "没有源码指纹" in result.warning:
+                    self.figures.append("部分采样没有源码指纹，无法核对采样时的版本。")
             elif re.search("实测|采样", self.question):
                 self.add(
                     "当前未使用采样数据。只能说明静态线索。要核对实测热点，请从右侧「热点」导入采样。"
@@ -400,11 +407,20 @@ class Research:
                     continue
                 self.add(f"{b.percent}% 阅读上限 {b.maximum} 行，选中 {len(b.items)} 个完整函数。")
                 if samples:
-                    coverage = f"{b.percent:g}% 阅读 {b.used}/{b.maximum} 行 · 权重 {b.share or 0:.2f}%"
+                    coverage = (
+                        f"{b.percent:g}% 阅读 {b.used}/{b.maximum} 行 · 合计权重 {b.share or 0:.2f}%"
+                    )
                     self.coverage.append(coverage)
-                    self.add(coverage)
-                    for hit in b.items[:8]:
-                        self.add(f"采样覆盖 {hit.share:.2f}% · {hit.ref} {hit.symbol}")
+                    rows = [f"**{coverage}**（{len(b.items)} 个完整函数）", ""]
+                    if not b.items:
+                        rows.append("没有匹配采样且能完整放入这个阅读范围的函数。")
+                    for rank, hit in enumerate(b.items[:8], 1):
+                        self.measured_files[hit.rel] = hit
+                        rows.append(f"- `{hit.symbol}` 单项 {hit.share:.2f}% · `{hit.ref}`")
+                        self.add(f"按本次采样权重排名第 {rank}：{hit.ref} {hit.symbol}")
+                    if len(b.items) > 8:
+                        rows.append(f"- 其余 {len(b.items) - 8} 个函数也计入合计。")
+                    self.figures.append("\n".join(rows))
                 for hit in b.items[:2]:
                     if not samples:
                         self.add(f"静态候选 {b.percent}%：{hit.ref} {hit.symbol} {hit.reason}")

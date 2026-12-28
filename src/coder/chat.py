@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from . import documents, model, repository
-from .config import Cancelled, require
+from .config import Cancelled, CoderError, require
 from .editing import (
     REVIEW_SCHEMA,
     STYLE_GUIDE,
@@ -247,16 +247,50 @@ def ask(
         research.investigate(profile, history, mode, context.focus)
         context = Context(research.label, research.content, project.origin)
     prompt = messages(profile, question, context, history)
-    answer = model.complete(profile, prompt, mode, on_chunk, cancel)
+    if research and research.figures:
+        answer = measured_answer(profile, prompt, mode, cancel, research)
+    else:
+        answer = model.complete(profile, prompt, mode, on_chunk, cancel)
     if cancel and cancel.is_set():
         raise Cancelled()
     if research:
         research.verify()
+        if research.figures:
+            on_chunk(answer)
     if tasks:
         tasks.verify()
     if context.source:
         context.verify(project)
     return Turn(question, answer, context.label)
+
+
+def measured_answer(profile, prompt, mode, cancel, research):
+    """All measured numbers come from the local report, including in the streaming UI."""
+    summary = "\n\n".join(research.figures)
+    if not research.refs:
+        return summary
+    instruction = (
+        "本轮测量结果、函数排名和所有数字都由本机直接展示。"
+        "只写两段。第一段解释首位函数的一处成本假设，第二段给出最小验证方法。"
+        "不要复述阅读范围、百分比、权重或预期提速。忽略历史中的旧测量结果。"
+    )
+    if sum(estimate(m["content"]) for m in prompt) + estimate(instruction) > profile.input_limit:
+        return summary
+    prompt[0]["content"] += instruction
+    try:
+        note = model.complete(profile, prompt, mode, lambda _: None, cancel).strip()
+    except Cancelled:
+        raise
+    except CoderError:
+        return summary + "\n\n已完成本机统计，模型暂时不能提供分析。"
+    # Discard an unverified numerical claim without discarding an independent test plan.
+    metric = re.compile(
+        r"\d\s*(?:[%％]|percent\b)|百分之|千分之|(?:权重|占比|weight)[^。\n]{0,12}\d", re.IGNORECASE
+    )
+    note = "\n\n".join(p for p in re.split(r"\n\s*\n", note) if not metric.search(p)).strip()
+    if not note:
+        note = "建议先固定输入和缓存状态，对首项做单独计时。比较前后输出与耗时，再决定是否值得改。"
+    return summary + "\n\n" + note
 
 
 def advise(
