@@ -29,7 +29,7 @@ test(
     const config = path.join(process.env.CODER_HOME, 'remote.json')
     const options = [
       { name: 'Default', host: 'fixture-code', root: 'code/src' },
-      { name: 'Lab', host: 'fixture-chooser', choose: true, drafts: true },
+      { name: 'Lab', host: 'fixture-chooser', choose: true, drafts: true, outline: ['alpha'] },
     ]
     fs.writeFileSync(config, JSON.stringify(options))
     const { parse } = require('../bin/coder.cjs')
@@ -73,6 +73,8 @@ test(
     const opened = await call('remote', { id, folder: 'alpha' })
     assert.equal(opened.remote.site, id)
     assert.equal(opened.remote.folder, 'alpha')
+    assert.equal(opened.remote.outline, true)
+    assert.equal(opened.remote.includeOutline, false)
     const file = await call('file', { rel: 'sum.js' })
     const ref = { origin: opened.remote.id, rel: file.rel, version: file.version, start: 2, end: 2 }
     const args = { ref, draft: 'a - b' }
@@ -98,6 +100,8 @@ test(
     await call('remoteFolders', { id })
     const other = await call('remote', { id, folder: 'beta' })
     assert.notEqual(other.remote.id, opened.remote.id)
+    assert.equal(other.remote.outline, false)
+    assert.throws(() => b.remote.context(opened.initialTree.overview.id), /目录已更新/)
     await assert.rejects(call('authorPreview', args), /选择/)
     await assert.rejects(call('advise', args), /选择/)
     assert.ok(ops.every((op) => ['tree', 'file'].includes(op)))

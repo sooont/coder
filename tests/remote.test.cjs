@@ -55,6 +55,12 @@ test(
     assert.equal(opened.remote.name, 'Test')
     assert.notEqual(opened.root, root)
     assert.equal(opened.initialTree.items.length, 1)
+    assert.equal(opened.remote.outline, false)
+    const overview = opened.initialTree.overview
+    assert.deepEqual(overview.entries, ['demo.js'])
+    assert.equal(b.remote.context(), '')
+    assert.match(b.remote.context(overview.id), /demo\.js/)
+    assert.doesNotMatch(b.remote.context(overview.id), /fixture-alias|code\/project|first|second|third/)
     assert(!JSON.stringify(opened).includes(config.host))
     assert.equal((await call('locate', { text: '请看 demo.js 第 2 行' })).rel, 'demo.js')
     assert.equal(
@@ -95,7 +101,44 @@ test(
       assert.ok(b.items[0].expanded.includes('2 | second'))
       assert.ok(box.requests.length > 0)
       assert.ok(box.requests.every((r) => !r.tools?.length))
+      assert(!b.items[0].expanded.includes('目录摘要'))
+      assert.throws(
+        () => b.send({ mode: 'discuss', text: 'Overview', refs: [ref], overview: overview.id }),
+        /目录附件/
+      )
+      assert.throws(() => b.send({ mode: 'discuss', text: 'Overview', overview: 'wrong' }), /目录已更新/)
+      b.send({ mode: 'discuss', text: 'What is this project?', overview: overview.id })
+      await b.running
+      assert.equal(b.error, '')
+      const recent = b.items.findLast((i) => i.type === 'user').expanded
+      assert.match(recent, /目录摘要/)
+      assert.match(recent, /demo\.js/)
+      assert.doesNotMatch(recent, /first|second|third|fixture-alias/)
     }
+    const requests = []
+    b.remote.request = async (data) => {
+      requests.push(data)
+      return {
+        items: [
+          { name: 'src', dir: true },
+          { name: 'README.md' },
+          { name: 'main.py' },
+          { name: 'compose.yaml' },
+          { name: 'notes.log' },
+          { name: 'data.json' },
+          { name: '.env' },
+          { name: 'file.key' },
+          { name: 'secret.ts' },
+          { name: 'auth.py' },
+          { name: '../folder', dir: true },
+          { name: 'weights.gguf' },
+        ],
+      }
+    }
+    const filtered = (await call('tree')).overview
+    assert.deepEqual(filtered.entries, ['src/', 'README.md', 'main.py', 'compose.yaml'])
+    assert.deepEqual(requests, [{ op: 'tree', rel: '' }])
+    assert.throws(() => b.remote.context(overview.id), /目录已更新/)
     await call('project', { root })
     assert.equal(b.remote, null)
     assert.equal(b.root, root)

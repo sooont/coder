@@ -148,7 +148,7 @@ if(!$NoPath){
 $entries=foreach($file in @($CmdPath,$ScriptPath,$LaunchPath)+$Links){
     [ordered]@{path=$file;sha256=(Get-FileHash -LiteralPath $file).Hash}
 }
-$record=[ordered]@{id=$Id;engine=$EnginePath;entry=$Entry;addedPath=($Current.addedPath -or $addedPath);entries=@($entries)}
+$record=[ordered]@{id=$Id;engine=$EnginePath;entry=$Entry;source=$PSScriptRoot;addedPath=($Current.addedPath -or $addedPath);entries=@($entries)}
 $receiptTemp=$Receipt+'.'+[guid]::NewGuid().ToString('N')
 [IO.File]::WriteAllText($receiptTemp,($record|ConvertTo-Json -Depth 6),$Utf8)
 if(Test-Path -LiteralPath $Receipt){[IO.File]::Replace($receiptTemp,$Receipt,($Receipt+'.previous'))}else{[IO.File]::Move($receiptTemp,$Receipt)}

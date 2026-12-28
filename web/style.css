@@ -841,6 +841,32 @@ pre {
   color: var(--muted);
   font-size: 12px;
 }
+.outline-names {
+  max-height: 42dvh;
+  padding: 14px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font: 13px/1.65 var(--mono);
+  background: var(--bg);
+  color: var(--fg);
+}
+.source-location {
+  display: grid;
+  width: 100%;
+  gap: 5px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.source-location span {
+  color: var(--muted);
+}
+.source-location code {
+  color: var(--green);
+  font: 12px/1.6 var(--mono);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
 #refs {
   display: flex;
   gap: 6px;
@@ -1602,9 +1628,15 @@ input:focus {
 .recent button > svg {
   color: var(--muted);
 }
-.recent button > svg:last-child {
+.recent button > svg:last-child:not(:first-child) {
   margin-left: auto;
   color: var(--green);
+}
+#project-choices button {
+  justify-content: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin-bottom: 4px;
 }
 .full-path {
   color: var(--green);

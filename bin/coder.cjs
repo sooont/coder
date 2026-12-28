@@ -23,6 +23,7 @@ const usage = `
   coder gui --session ses_…          直接打开本项目的指定会话
   coder gui --remote                 打开本机已配置的只读远程项目
   coder gui --site 名称              选择已配置的远程机器或项目
+  coder source                       显示本机 Coder 源码路径
   coder write lib/file.js:12-18      打开选区草稿，按 Tab 采纳建议
   coder suggest lib/file.js:12-18    只读评审选区，可追加一个问题
   coder setup                        图形化设置 API 地址、密钥和模型
@@ -90,6 +91,7 @@ function parse(argv) {
       'resume',
       'sessions',
       'version',
+      'source',
       'doctor',
       'focus',
       'sample',
@@ -254,6 +256,11 @@ async function main(argv) {
   profile.focusEnv()
   if (cmd === 'version') return console.log('Coder ' + version)
   if (cmd === 'help') return console.log(usage)
+  if (cmd === 'source') {
+    const source = profile.sourceRoot()
+    check(source, '没有找到源码目录，请核对安装来源。')
+    return console.log(source)
+  }
   if (cmd === 'sample') return require('../lib/sample.cjs').sample()
   if (cmd === 'focus') return analyze(args, root)
   if (cmd === 'write' || cmd === 'suggest') {

@@ -96,7 +96,7 @@ node bin/coder.cjs gui D:\projects\example
 ```json
 [
   {"name":"开发机","host":"my-dev-host","root":"projects/sample","aliases":["devbox"]},
-  {"name":"实验机","host":"my-lab-host","choose":true,"drafts":true}
+  {"name":"实验机","host":"my-lab-host","choose":true,"drafts":true,"outline":["sample-project"]}
 ]
 ```
 
@@ -104,7 +104,13 @@ node bin/coder.cjs gui D:\projects\example
 
 `choose` 选择模式会读取远程主目录下可见的一级文件夹名称，供你选定一个项目。它和固定的 `root` 二选一。`drafts` 默认为关闭。开启后，在预览里选行，点“我来写 · 本机草稿”，可在本机编辑，按需发送草稿请模型评审。预览后可以复制所选草稿。远端不提供写入操作。
 
-远程面板只列目录、查找文件、预览不超过 2 MiB 的 UTF-8 文本。浏览文件不会自动把源码交给模型。讨论前点行号，按 Shift 选多行，点“引用到对话”，检查后再发送。发送时会复核文件版本。模型会收到你发送的问题和引用，OpenCode 在本机保存会话。远程模式禁用 Build、改动和热点分析。
+**了解当前项目**。先看输入框上方的目录摘要。选“附上目录”后，随问题发送项目名、顶层文件夹及部分代码、文档和构建文件的名称。点摘要可查阅明细，点“不附目录”即可关闭。打开项目、看目录和切换项目都不会自动调用模型。摘要只能帮助判断项目的大概用途。
+
+默认关闭目录附件。使用已有的本机 OpenCode 配置时，可以给 `outline` 填入希望默认勾选的项目名列表。上例仅在选中 `sample-project` 后生效。`true` 会为这个连接下所有项目默认勾选。使用自定义 API 时需主动选择。文件名也可能敏感，发送前请检查摘要。关闭附件不会删除已经提交的历史消息。
+
+**讨论具体实现**。远程面板可预览不超过 2 MiB 的 UTF-8 文本。点行号，按 Shift 选多行，点“引用到对话”，检查后再发送。发送时会复核文件版本。带行号引用时只附选区，省略目录摘要。OpenCode 在本机保存会话。远程模式禁用 Build、远程写入和热点分析。
+
+**维护 Coder 本身**。问“Coder 的源码在哪里”或“我们来维护 Coder 的代码”，输入框旁会显示当前项目、本机源码路径和打开入口。点击“打开源码”后切换到本机仓库并定位 `bin/coder.cjs`。安装器记录源码所在目录，移动或删除后需要从新目录重新安装。终端运行 `coder source` 可打印路径。
 
 ## 常用命令
 
@@ -115,6 +121,7 @@ node bin/coder.cjs gui D:\projects\example
 | `coder gui --session ses_…` | 在图形端继续指定会话 |
 | `coder gui --remote` | 浏览已配置的远程项目 |
 | `coder gui --site 名称` | 按本机配置选择目标 |
+| `coder source` | 查找本机 Coder 源码目录 |
 | `coder write src/main.js:12-18` | 在图形界面打开选区草稿 |
 | `coder suggest src/main.js:12-18 "检查上界"` | 在终端只读评审已保存的选区，显示一条建议 |
 | `coder gui --no-open` | 在前台提供本机网页，私密链接仅供本机浏览器使用，Ctrl+C 关闭 |

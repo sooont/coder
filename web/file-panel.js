@@ -89,16 +89,37 @@ function remoteRequest(message, available) {
     after = text.slice(to).trim()
   const lead =
     /^(?:请你?帮我|请你?|帮我)?\s*(?:打开|连接到?|连上|切换到|切到|进入|看看|查看|看|\/?open)?\s*$/i
-  const ask =
-    /(?:别|不要|不用|先不|不想|不许|禁止|不能|不准|没有|不需要|不是要|为啥|为什么|怎么|如何|能否|能不能|是否|[?？]|(?:^|[\s，,])(?:if|why|how|don't|never|avoid)\b)/i
   const quoted = /[“"'`「『]/.test(before) || /^["”'`」』]/.test(after) || /```|\n/.test(text)
   const multiple = choices.length !== 1 || (generic?.length || 0) > hits.length
-  const deliberate =
-    move.test(text) ||
-    (lead.test(before) && (!after || before)) ||
-    /(?:代码|项目|目录|文件|改|写|调试|修|开发|干活)/.test(text) ||
-    remotePath(text)
-  if (multiple || quoted || ask.test(before) || (!before && ask.test(after)) || !deliberate)
+  // Any wording can produce a choice. Skip it only for a present, directed request.
+  const uncertain =
+    /(?:不|别|禁止|没有|先等|如果|假[如设]|明天|下次|以后|待会|等会|晚点|过会|稍后|之前|上次|刚才|昨天|那次|为什么|怎么|如何|能否|是否|知道|[?？]|\b(?:if|why|how|not|never|later|before|after|avoid|tomorrow)\b)/i
+  const clause = before
+    .split(/[，。；,;！!]/)
+    .at(-1)
+    .trim()
+  // An embedded verb can be a quotation or an account of a past event.
+  // Only skip the chooser if the whole clause looks like an immediate action.
+  const request = clause.replace(
+    /^(?:(?:请你?|麻烦|帮我|咱们|我们|这次|现在|试着|今天|顺手|先|就|我要|我想|把项目|把工作区)\s*)+/,
+    ''
+  )
+  const directed =
+    /^(?:打开|开下|开一下|连(?:接到?|上|到|一下)?|切换?到|进入|转到|跳到|登录|登陆|去|看看|查看|带我去|用|(?:please |can we )?(?:open|switch(?: over)? to|connect to|ssh))$/i
+  const immediate =
+    (lead.test(before) && !!before) ||
+    directed.test(request) ||
+    (request === '把' && /^(?:打开|调出来|连上)/.test(after)) ||
+    (!before && (!after || /^(?:打开|切换|进入|调出来|登录)/.test(after) || remotePath(after))) ||
+    (request === '在' && /(?:看|写|改|调试)/.test(after))
+  if (
+    multiple ||
+    quoted ||
+    !immediate ||
+    /(?:吗|么[?？]?$|多久|多少|几秒|几分钟|哪[个里]|什么[?？]?$|会不会|能不能|[?？])/.test(after) ||
+    uncertain.test(before) ||
+    (uncertain.test(after) && !(before && lead.test(before) && /^(?:我们|咱们)/.test(after)))
+  )
     return { choices }
   let rest = after.replace(/^[\s/，。,:：的]+/, '').trim()
   const project = site.project
@@ -115,6 +136,15 @@ function remoteRequest(message, available) {
   const path = remotePath(rest) || remotePath(before)
   const task = lead.test(before) ? (rest === path ? '' : rest) : text
   return { site, id: site.id, name: site.name, path, task }
+}
+
+// An offer to open the workbench source is local and requires a click.
+function sourceQuestion(text) {
+  if (!/(?:^|[^a-z0-9_./\\-])coder(?![a-z0-9_./\\-])/i.test(text)) return false
+  if (/^coder\s*[,，:：!！]/i.test(text)) return false
+  if (!/(?:源码|源代码|代码|仓库|项目|本体|维护|开发|路径|目录|存在哪|位置|repo\b|source|code\b)/i.test(text))
+    return false
+  return /(?:哪|位置|路径|哪里|where\b|location)/i.test(text) ? 'location' : 'project'
 }
 
 // Render just the ancestry of the target. Other folders can still be expanded
@@ -156,4 +186,4 @@ function fileBranch(data, hit, ui, depth = 0) {
     (data.more ? hint('部分项目未显示，可按文件名查找。') : '')
   )
 }
-if (typeof module === 'object') module.exports = { openVerb, remoteRequest, fileBranch }
+if (typeof module === 'object') module.exports = { openVerb, remoteRequest, fileBranch, sourceQuestion }

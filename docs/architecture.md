@@ -47,6 +47,12 @@ Use `coder gui --remote`, the GUI project picker or `/open dev`. The project roo
 
 The GUI uses a separate local session directory for each host alias and root. Remote discussions disable agent tools. Select lines in a preview, attach them and send the question to let the configured model see that selection. The app rechecks the file contents before sending. Quotes and conversations can persist in local OpenCode history. Filters cannot identify all sensitive data, so review every selection before sending it.
 
+The optional directory attachment is built from the top-level listing already loaded in the file panel. It contains the project basename and up to 36 filtered names. No file bodies are read for this feature. The server binds the displayed snapshot to a project and checks its ID before sending. The composer allows inspection and removal. Attaching a line range suppresses the directory attachment. Neither navigation nor source lookup starts an inference request.
+
+The attachment starts off. With an existing OpenCode profile, `"outline":["sample-project"]` enables it by default for the named project in the chooser. A fixed root can use `"outline":true`. Custom API profiles always start with the attachment off. Already sent names can persist in the conversation.
+
+The Windows installer records the original source location separately from the versioned executable. `coder source` and the GUI validate that checkout using the package name and expected files. A source-location question can be answered locally while another project is open.
+
 ## Where to start reading
 
 | Question | Source |

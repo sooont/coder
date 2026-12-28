@@ -12,6 +12,8 @@
     generation = 0
   let mode = 'discuss',
     refs = [],
+    overview = null,
+    shareOverview = false,
     source = null,
     authoring = null,
     editing = false,
@@ -480,6 +482,11 @@
     const pane = $('conversation')
     const follow = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 115
     const reset = !session || next.generation !== generation || sessionId !== next.id
+    if (!session || next.generation !== generation) {
+      overview = null
+      shareOverview =
+        !!next.remote?.includeOutline && sessionStorage.getItem('omit-outline-' + next.remote.id) !== 'yes'
+    }
     session = next
     sessionId = next.id
     generation = next.generation
@@ -538,10 +545,22 @@
     $('send').setAttribute('aria-label', ($('send').title = busy ? '停止' : '发送'))
     $('send').disabled =
       session.busy === 'loading' || session.busy === 'stopping' || (!busy && !$('prompt').value.trim())
-    $('refs').hidden = !refs.length
-    $('refs').innerHTML = join(refs, (r, i) =>
-      action('unref', refLabel(r), 'close', 'chip', attr('index', i))
-    )
+    const available = session.remote && overview && !refs.length
+    $('refs').hidden = !refs.length && !available
+    $('refs').innerHTML = available
+      ? action(
+          'show-outline',
+          shareOverview ? '将附项目名和目录 · ' + overview.entries.length + ' 项' : '查看目录摘要',
+          'folder',
+          'chip'
+        ) +
+        action(
+          'toggle-outline',
+          shareOverview ? '不附目录' : '附上目录',
+          shareOverview ? 'close' : 'plus',
+          'text-btn'
+        )
+      : join(refs, (r, i) => action('unref', refLabel(r), 'close', 'chip', attr('index', i)))
     const effort =
       settings.kind === 'existing'
         ? session.efforts?.length
@@ -588,6 +607,40 @@
     bar.hidden = true
     bar.replaceChildren()
     bar.onclick = null
+  }
+  function showCoderSource() {
+    clearChoices()
+    const bar = $('site-choices')
+    const current = session.remote ? session.remote.name + ' · ' + session.remote.folder : session.name
+    bar.innerHTML =
+      '<div class="source-location"><span>当前项目 · ' +
+      esc(current) +
+      '</span>' +
+      '<strong>本机 Coder 源码</strong><code>' +
+      esc(settings.source) +
+      '</code></div>' +
+      action('coder-source', '打开源码', 'folder', 'chip') +
+      action('copy-source', '复制路径', 'copy', 'chip') +
+      action('discuss-only', '只讨论原话', 'chat', 'chip') +
+      action('clear-choices', '收起', 'close', 'text-btn')
+    bar.hidden = false
+    $('prompt').focus()
+  }
+  async function openCoderSource(inline) {
+    const path = settings.source
+    if (!path) throw new Error('请先在项目选择器打开本机源码目录。')
+    const text = inline ? $('prompt').value.trim() : ''
+    if (session.remote || session.root !== path) await changeProject({ root: path })
+    else if (dialog.open) dialog.close()
+    manualNavigation()
+    setMode('discuss')
+    showTools('files')
+    if (inline) {
+      carriedText = sourceQuestion(text) === 'location' ? '' : text
+      enter(carriedText)
+    }
+    await locateFile({ rel: 'bin/coder.cjs', line: 1 })
+    note('本机 Coder 源码 · 已定位命令行入口 bin/coder.cjs')
   }
   function routeChoices(route, text) {
     const choices = route.choices
@@ -705,6 +758,9 @@
       if (discussOnly) return await sendMessage(text, true)
       const carried = !!carriedText && text === carriedText
       const remote = !carried && remoteRequest(text, settings.remotes)
+      const sourceIntent = !carried && settings.source && !refs.length && sourceQuestion(text)
+      if (!remote && sourceIntent && (sourceIntent === 'location' || session.root !== settings.source))
+        return showCoderSource()
       if (remote?.choices) return routeChoices(remote, text)
       if (remote) {
         await openSite(remote.site, { ...remote, text })
@@ -771,6 +827,7 @@
       mode: session.remote || discussOnly ? 'discuss' : mode,
       effort: $('effort').value,
       refs,
+      overview: !discussOnly && session.remote && shareOverview && !refs.length ? overview?.id : undefined,
     })
     refs = []
     carriedText = ''
@@ -941,6 +998,9 @@
         makeField('folder', '项目目录', local, '输入本机完整路径') +
         (settings.windows ? action('pick', '浏览', 'folder', 'btn', attr('target', 'folder')) : '') +
         '</div>' +
+        (settings.source
+          ? '<div class="recent">' + action('coder-source', '本机 Coder 源码', 'code', 'btn') + '</div>'
+          : '') +
         (session.remote || settings.remotes.length
           ? '<div class="minor recentLabel">远程只读</div><div class="recent">' +
             (session.remote ? action('local-project', '返回本机', 'folder', 'btn') : '') +
@@ -1136,6 +1196,10 @@
       return
     }
     if (seq !== treeSeq || tab !== 'files' || $('file-query').value.trim()) return
+    if (remote && data?.overview) {
+      overview = data.overview
+      compose()
+    }
     if (hit?.matches) {
       $('located').hidden = false
       $('located').textContent = '有 ' + hit.matches.length + ' 个同名文件，选择要看的路径'
@@ -1840,6 +1904,7 @@
   function palette() {
     const tasks = [
       ['project', '打开项目', 'folder'],
+      ...(settings.source ? [['coder-source', '打开本机 Coder 源码', 'code']] : []),
       ['new', '新建会话', 'plus'],
       ['search-file', '查找并引用代码', 'search'],
       ...(session.remote
@@ -1952,6 +2017,13 @@
       }
       case 'project':
         projects()
+        break
+      case 'coder-source':
+        await openCoderSource(!!btn.closest('#site-choices'))
+        break
+      case 'copy-source':
+        await navigator.clipboard.writeText(settings.source)
+        note('已复制本机源码路径。')
         break
       case 'pick': {
         btn.disabled = true
@@ -2215,6 +2287,33 @@
       case 'unref':
         refs.splice(i, 1)
         compose()
+        break
+      case 'show-outline':
+        if (!session.remote || !overview) break
+        modal(
+          '目录摘要 · ' + overview.project,
+          hint(
+            shareOverview
+              ? '发送问题时会附上以下名称。随时可以关闭。'
+              : '目前未附目录。可选择随问题附上以下名称。'
+          ) +
+            '<pre class="outline-names">' +
+            esc([overview.project + '/', ...overview.entries.map((x) => '  ' + x)].join('\n')) +
+            '</pre>' +
+            hint(
+              '不包含文件内容、主机地址或本机路径。模型服务和本机历史可能会保存已发送的内容。引用源码时只附引用。'
+            ),
+          action('dismiss', '返回') +
+            action('toggle-outline', shareOverview ? '不附目录' : '附上目录', 'folder', 'btn primary')
+        )
+        break
+      case 'toggle-outline':
+        if (!session.remote || !overview) break
+        shareOverview = !shareOverview
+        sessionStorage.setItem('omit-outline-' + session.remote.id, shareOverview ? 'no' : 'yes')
+        if (dialog.open) dialog.close()
+        compose()
+        $('prompt').focus()
         break
       case 'starter':
         if (d.prompt === 'BROWSE') return showTools('files')
