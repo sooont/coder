@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from .. import documents
 from ..config import CoderError, require
 from ..editing import Selection, undo_write
-from ..focus import scan, stored
+from ..focus import Samples, scan, stored
 from ..guards import list_guards
 from ..workspace import Local, Page
 from .editor import Code
@@ -45,6 +45,7 @@ class Explorer(QWidget):
     discuss = Signal(str)
     guard_request = Signal()
     undo_request = Signal()
+    samples_changed = Signal()
 
     def __init__(self):
         super().__init__()
@@ -52,6 +53,7 @@ class Explorer(QWidget):
         self.setMinimumWidth(283)
         self.jobs = Jobs(self)
         self.project = self.source = self.page = self.report = self.undo_pair = None
+        self.samples = None
         self.nodes = {}
         self._populated = set()
         self.guards = []
@@ -189,6 +191,7 @@ class Explorer(QWidget):
         self.jobs.stop_all()
         self.delay.stop()
         self.project, self.source, self.page, self.report = project, None, None, None
+        self.samples = None
         self.undo_pair = None
         self.search.clear()
         self.results.clear()
@@ -566,6 +569,8 @@ class Explorer(QWidget):
                 self.load_root()
         elif self.tabs.currentIndex() == 1:
             self.load_changes()
+        elif self.samples:
+            self.start_scan(self.samples)
         else:
             self.load_report()
 
@@ -644,13 +649,28 @@ class Explorer(QWidget):
         if not isinstance(p, Local):
             return
         self.jobs.stop("stored")
+        self.report = self.samples = None
+        self.samples_changed.emit()
+        self.hits.clear()
+        self.hide_focus()
+        self.warning.clear()
         self.figures.setText("正在分析本机源码…")
         self.scan_btn.setText("停止")
         self.sample_btn.setEnabled(False)
+
+        def collect(cancel, progress):
+            data = Samples.load(p, Path(path)) if isinstance(path, (str, Path)) else path or None
+            return scan(p, data, cancel=cancel, progress=progress), data
+
+        def ready(result):
+            report, self.samples = result
+            self.on_scan(report)
+            self.samples_changed.emit()
+
         self.jobs.start(
             "scan",
-            lambda cancel, progress: scan(p, path, cancel=cancel, progress=progress),
-            self.on_scan,
+            collect,
+            ready,
             self.scan_failed,
             self.figures.setText,
         )

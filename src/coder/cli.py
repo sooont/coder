@@ -42,6 +42,7 @@ def parser():
     gui.add_argument("--open", dest="open_file", metavar="PATH[:LINE]")
     gui.add_argument("--session")
     gui.add_argument("--source", action="store_true", help="打开 Coder 源码")
+    gui.add_argument("--profile", type=Path, help="打开本机项目并导入行号采样")
     setup = cmd("setup", "配置模型，密钥仅通过隐藏输入读取", False)
     setup.add_argument("--existing", action="store_true")
     setup.add_argument("--url")
@@ -93,6 +94,7 @@ def parser():
         else:
             p.add_argument("--last", action="store_true", help="打开最近的本机项目")
         p.add_argument("--session", default="")
+        p.add_argument("--profile", type=Path, help="导入 JSON 或 CSV 采样，用仓库工具核对热点")
         group = p.add_mutually_exclusive_group()
         group.add_argument(
             "--full", action="store_true", help="通用工具和代码检索，执行命令与新建文件前预览"
@@ -144,6 +146,12 @@ def _context(args, project, profile, question):
         return chat.Context()
     if args.outline:
         return chat.outline(project, project.tree())
+    if getattr(args, "profile", None):
+        from .focus import Samples
+
+        if not getattr(args, "samples", None):
+            args.samples = Samples.load(project, args.profile)
+        return chat.repo_context(project, full=args.full, samples=args.samples)
     if getattr(args, "full", False) and isinstance(project, Local):
         return chat.repo_context(project, full=True)
     if getattr(args, "repo", False):
@@ -218,6 +226,7 @@ def _discussion(args, project, profile, history):
                         require(folder in names, "请选择列出的项目。")
                     project, session, args.ref = Remote(site, folder), "", None
                     args.full = args.repo = False
+                    args.profile = args.samples = None
                     if nav.remainder:
                         print("待讨论", nav.remainder)
                     continue

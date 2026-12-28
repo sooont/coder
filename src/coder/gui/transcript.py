@@ -170,7 +170,7 @@ class Transcript(QScrollArea):
             )
             row(self.last_body, links, None)
         if not turn.refs:
-            if turn.context.startswith(("本机统计", "工具")):
+            if turn.context.startswith(("本机统计", "工具", "实测采样")):
                 self.last_body.addWidget(label(turn.context.splitlines()[0], "small"))
             return
         refs = turn.refs

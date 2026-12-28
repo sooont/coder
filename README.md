@@ -41,7 +41,7 @@ python -m coder status
 python -m coder focus --project .
 ```
 
-The 0.1% and 1% views bound the number of source lines to review. Supply samples to measure the share of observed work covered by those lines. A static scan only suggests where to investigate. See [native setup, configuration and sample formats](docs/python.md).
+The 0.1% and 1% views bound the number of source lines to review. Import samples in the **热点** panel or run `coder ask --profile samples.csv "Show me the top 1% of Python hotspots"` to see how much sample weight those lines cover. A static scan only suggests where to investigate. See [native setup, configuration and sample formats](docs/python.md).
 
 ## Classic OpenCode workbench
 

@@ -31,7 +31,7 @@ OPERATE = re.compile(
     re.IGNORECASE,
 )
 CODE = re.compile(
-    r"代码|源码|项目|仓库|实现|编程|调用|入口|性能|热点|优化|报错|补齐|\.py\b|[01]%|千分之一|百分之一|函数|git|repo\b|project|function|source|codebase|ctrl\s*\+",
+    r"代码|源码|项目|仓库|实现|编程|调用|入口|性能|热点|优化|报错|补齐|\.py\b|[01]\s*%|千分之一|百分之一|函数|git|repo\b|project|function|source|codebase|ctrl\s*\+",
     re.IGNORECASE,
 )
 TIME = re.compile(

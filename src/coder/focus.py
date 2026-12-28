@@ -9,7 +9,7 @@ import os
 import sqlite3
 from collections import defaultdict
 from contextlib import closing
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from threading import Event
 
@@ -165,6 +165,21 @@ def _samples(path: Path):
     return samples, total
 
 
+@dataclass(frozen=True)
+class Samples:
+    """Use the same imported measurements in the panel and chat, only for this project."""
+
+    origin: str
+    rows: dict[str, list[tuple[int, float, str]]]
+    total: float
+    versions: dict[str, str] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def load(cls, project: Local, path: Path):
+        require(isinstance(project, Local), "请为本机项目导入采样。")
+        return cls(project.origin, *_samples(path))
+
+
 def _attribute(rows, symbols, version):
     cost = defaultdict(float)
     peak = {}
@@ -223,14 +238,18 @@ def _index(db, text, lang, version):
 
 def scan(
     project: Local,
-    profile: Path | None = None,
+    profile: Path | Samples | None = None,
     *,
     cancel: Event | None = None,
     progress=lambda _: None,
     paths=None,
 ) -> Report:
     require(isinstance(project, Local), "热点分析仅用于本地源码。")
-    samples, total = _samples(profile) if profile else ({}, 0)
+    if isinstance(profile, Samples):
+        require(profile.origin == project.origin, "采样来自另一个项目，请重新导入。")
+        samples, total = profile.rows, profile.total
+    else:
+        samples, total = _samples(profile) if profile else ({}, 0)
     ranked = []
     mapped = 0.0
     files = lines = definitions = skipped = 0
@@ -248,6 +267,11 @@ def scan(
                 skipped += 1
                 continue
             version = digest(text)
+            if isinstance(profile, Samples) and rel in samples:
+                require(
+                    profile.versions.setdefault(rel, version) == version,
+                    f"{rel} 在导入采样后已变化，请重新采样。",
+                )
             symbols = _index(db, text, lang, version)
             files += 1
             lines += text.count("\n") + int(bool(text) and not text.endswith("\n"))

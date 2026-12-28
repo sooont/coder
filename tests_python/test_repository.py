@@ -12,6 +12,7 @@ import pytest
 from coder import chat, cli, model, repository
 from coder.agent import MAX_ROUNDS, Research
 from coder.config import Cancelled, CoderError
+from coder.focus import Samples, scan
 from coder.history import History, Turn
 from coder.intent import source_question
 from coder.remote import Remote, Site
@@ -353,3 +354,65 @@ def test_stop_requested_during_planning_never_calls_answer(project, profile, mon
     with pytest.raises(Cancelled):
         chat.ask(project, profile, "解释一下平均值", chat.repo_context(project), [], cancel=event)
     assert len(calls) == 1
+
+
+def test_cli_uses_imported_profile_only_for_matching_project_and_scope(
+    project, profile, tmp_path, monkeypatch
+):
+    put(project, "pad.py", "# padding\n" * 3000)
+    source = tmp_path / "local-confidential.csv"
+    source.write_text("file,line,weight\nsrc/calc.py,2,70\nother.py,6,30\n", encoding="utf8")
+    q = "只看 Python，按采样找出最值得读的千分之一"
+    args = cli.parser().parse_args(["ask", "--full", "--profile", str(source), q])
+    context = cli._context(args, project, profile, q)
+    assert context.full and context.samples
+    source.write_text("changed on disk", encoding="utf8")
+    prompts = []
+
+    def answer(_, messages, *args, **kwargs):
+        prompts.append(str(messages))
+        return "ok"
+
+    monkeypatch.setattr(model, "complete", answer)
+    turn = chat.ask(project, profile, q, context, [])
+    assert "0.1% 阅读 2/3 行 · 权重 70.00%" in turn.context
+    assert turn.refs == ("src/calc.py:1-2",)
+    assert len(prompts) == 1 and "实测采样" in prompts[0] and "70.00%" in prompts[0]
+    assert (
+        "untouched" not in prompts[0] and source.name not in prompts[0] and "other.py" not in prompts[0]
+    )
+    assert "没有源码指纹" in prompts[0]
+    with pytest.raises(CoderError, match="另一个项目"):
+        scan(Local(tmp_path), context.samples)
+    put(project, "src/calc.py", "def average(v):\n    return 1\n")
+    with pytest.raises(CoderError, match="已变化"):
+        chat.ask(project, profile, q, context, [])
+    assert len(prompts) == 1
+    static = chat.ask(project, profile, "只看静态热点，找千分之一", context, [])
+    assert "实测采样" not in static.context and "静态筛选" in prompts[-1]
+
+
+def test_wrong_sample_hash_stops_before_model(project, profile, monkeypatch, tmp_path):
+    source = tmp_path / "profile.json"
+    source.write_text(json.dumps([{"file": "src/calc.py", "line": 2, "weight": 90, "sha256": "wrong"}]))
+    context = chat.repo_context(project, samples=Samples.load(project, source))
+    monkeypatch.setattr(
+        model, "complete", lambda *a, **k: pytest.fail("mismatched samples reached model")
+    )
+    with pytest.raises(CoderError, match="源码版本"):
+        chat.ask(project, profile, "按采样找热点，1%", context, [])
+
+
+def test_sample_weights_never_enter_unrelated_answers(project, profile, monkeypatch, tmp_path):
+    source = tmp_path / "my-private-samples.csv"
+    source.write_text("file,line,weight\nsrc/calc.py,2,123457\n")
+    context = chat.repo_context(project, full=True, samples=Samples.load(project, source))
+    prompts = []
+
+    def answer(_, messages, *args, **kwargs):
+        prompts.append(str(messages))
+        return "ok"
+
+    monkeypatch.setattr(model, "complete", answer)
+    chat.ask(project, profile, "你好", context, [])
+    assert len(prompts) == 1 and "123457" not in prompts[0] and source.name not in prompts[0]

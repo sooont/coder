@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 
 from . import model, symbols
 from .config import Cancelled, CoderError, require
-from .focus import scan
+from .focus import Samples, scan
 from .intent import file_hint
 from .repository import TEST, Inventory, check, language, requested_languages
 from .workspace import Local, Source, relative
@@ -168,6 +168,8 @@ class Research:
     searched: set[str] = field(default_factory=set)
     inspected: set[str] = field(default_factory=set)
     cache_size: int = 0
+    samples: Samples | None = field(default=None, kw_only=True, repr=False)
+    coverage: list[str] = field(default_factory=list, init=False)
 
     def __post_init__(self):
         self.paths = sorted(self.inventory.paths, key=_priority)
@@ -183,6 +185,8 @@ class Research:
     def label(self):
         n_files = len({r.rsplit(":", 1)[0] for r in self.refs})
         name = f"已读 {n_files} 个文件 · {len(self.refs)} 段源码" if self.refs else "仓库清单"
+        if self.coverage:
+            name = "实测采样 · " + "、".join(self.coverage)
         return "\n".join([name, *self.refs])
 
     def add(self, text):
@@ -205,14 +209,18 @@ class Research:
             return src
         return self.sources[rel]
 
-    def read(self, rel, line=1, radius=13):
+    def read(self, rel, line=1, radius=13, *, span=None):
         if len(self.refs) >= MAX_READS or self.budget < 100:
             return False
         src = self.source(rel)
         if not 1 <= line <= len(src.lines):
             return self.add(f"{rel} 行号超出范围，共 {len(src.lines)} 行。")
         first, last = max(1, line - radius // 2), min(len(src.lines), line + radius)
-        if DEFINITION.search(src.lines[line - 1]) and (lang := symbols.language(rel)):
+        if span:
+            first, last = max(first, span.first), min(last, span.last)
+            if span.size <= 55 or line == span.first:
+                first, last = span.first, min(span.last, span.first + 54)
+        elif DEFINITION.search(src.lines[line - 1]) and (lang := symbols.language(rel)):
             span = next((s for s in symbols.parse(src.text, lang) if s.first == line), None)
             if span:
                 first = line
@@ -343,13 +351,18 @@ class Research:
         if action == "hotspots":
             require(
                 re.search(
-                    r"热点|优化|瓶颈|性能|[01]\s*%|千分之一|百分之一|hotspot|perf|optimi",
+                    r"热点|优化|瓶颈|性能|采样|[01]\s*%|千分之一|百分之一|hotspot|perf|optimi",
                     self.question,
                     re.IGNORECASE,
                 ),
                 "本轮未要求性能筛选。",
             )
-            self.progress("正在筛选 0.1% 和 1% 的阅读范围")
+            samples = (
+                None
+                if re.search(r"静态|不(?:用|看)采样|static only", self.question, re.IGNORECASE)
+                else self.samples
+            )
+            self.progress("正在核对采样与源码版本" if samples else "正在筛选 0.1% 和 1% 的阅读范围")
             languages = requested_languages(self.question)
             include_tests = bool(
                 re.search(r"(?<!不)含测试|(?<!不)包括测试|include tests", self.question, re.IGNORECASE)
@@ -359,13 +372,24 @@ class Research:
                 for p in self.paths
                 if (include_tests or not TEST.search(p)) and (not languages or language(p) in languages)
             ]
-            result = scan(self.project, cancel=self.cancel, progress=self.progress, paths=paths)
+            result = scan(
+                self.project, samples, cancel=self.cancel, progress=self.progress, paths=paths
+            )
             scope = "、".join(sorted(languages)) or "支持的语言"
             tests = "含测试" if include_tests else "排除测试"
+            kind = "实测采样" if samples else "静态筛选"
             self.add(
-                f"静态筛选范围：{scope}，{tests}，{result.files} 个文件，{result.lines} 行。\n"
+                f"{kind}范围：{scope}，{tests}，{result.files} 个文件，{result.lines} 行。\n"
                 + result.warning
             )
+            if samples:
+                self.add(
+                    f"这个范围内的函数映射到总权重的 {result.mapped:.2f}%。占比指本次导入的采样权重，不能推断端到端加速比。"
+                )
+            elif re.search("实测|采样", self.question):
+                self.add(
+                    "当前未使用采样数据。只能说明静态线索。要核对实测热点，请从右侧「热点」导入采样。"
+                )
             requested = set()
             if re.search(r"(?<![\d.])0\.1\s*%|千分之一", self.question):
                 requested.add(0.1)
@@ -375,9 +399,17 @@ class Research:
                 if requested and b.percent not in requested:
                     continue
                 self.add(f"{b.percent}% 阅读上限 {b.maximum} 行，选中 {len(b.items)} 个完整函数。")
+                if samples:
+                    coverage = f"{b.percent:g}% 阅读 {b.used}/{b.maximum} 行 · 权重 {b.share or 0:.2f}%"
+                    self.coverage.append(coverage)
+                    self.add(coverage)
+                    for hit in b.items[:8]:
+                        self.add(f"采样覆盖 {hit.share:.2f}% · {hit.ref} {hit.symbol}")
                 for hit in b.items[:2]:
-                    self.add(f"静态候选 {b.percent}%：{hit.ref} {hit.symbol} {hit.reason}")
-                    self.read(hit.rel, hit.first if hit.size <= 55 else hit.line, 8)
+                    if not samples:
+                        self.add(f"静态候选 {b.percent}%：{hit.ref} {hit.symbol} {hit.reason}")
+                    hit.verify(self.project)
+                    self.read(hit.rel, hit.line, 8, span=hit)
             return True
         return False
 
@@ -481,7 +513,7 @@ class Research:
     def seed(self, history, focus=None):
         """Find explicit names first. A continued question reopens the latest source on disk."""
         if re.search(
-            r"(?<![\d.])(?:0\.1|1)\s*%|千分之一|百分之一|(?:筛选|找出|查找|看看|看下|分析).{0,8}热点",
+            r"(?<![\d.])(?:0\.1|1)\s*%|千分之一|百分之一|(?:筛选|找出|查找|看看|看下|分析|采样|实测).{0,8}热点",
             self.question,
         ):
             self.tool("hotspots")
@@ -583,6 +615,8 @@ class Research:
         except Cancelled:
             raise
         except CoderError:
+            if self.samples and "hotspots" in self.inspected:
+                raise
             self.add("预选文件暂不可读。")
         previous = ""
         if history and profile.input_limit >= 4096:
@@ -650,6 +684,8 @@ class Research:
             except Cancelled:
                 raise
             except CoderError:
+                if action == "hotspots" and self.samples:
+                    raise
                 self.add("该项未能读取，仅可使用当前清单内的路径与短关键词。")
         check(self.cancel)
         self.verify()

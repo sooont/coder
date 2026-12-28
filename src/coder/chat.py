@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from . import documents, model, repository
@@ -23,6 +24,9 @@ from .editing import (
 from .history import Turn
 from .profiles import LOOPBACK, Profile
 from .workspace import Local, Page, Project, Source
+
+if TYPE_CHECKING:
+    from .focus import Samples
 
 BASE = (
     "你是 Coder，一个通用智能助手，尤其擅长和用户一起维护代码。用用户的语言，先说结论。"
@@ -61,6 +65,7 @@ class Context:
     focus: tuple[str, int] | None = None
     full: bool = False
     attachment: Path | None = None
+    samples: Samples | None = None
 
     def verify(self, project: Project):
         if self.origin:
@@ -133,7 +138,7 @@ def automatic(project: Project, profile: Profile | None) -> bool:
     return bool(profile and (profile.trusted_local or profile.use_outline) and project.outline_default)
 
 
-def repo_context(project: Project, focus=None, *, full=False) -> Context:
+def repo_context(project: Project, focus=None, *, full=False, samples=None) -> Context:
     require(isinstance(project, Local), "只读仓库工具只适用于本机目录。")
     return Context(
         "完整访问 · 按需调用工具" if full else "仓库只读 · 按需检索",
@@ -141,6 +146,7 @@ def repo_context(project: Project, focus=None, *, full=False) -> Context:
         repository=True,
         focus=focus,
         full=full,
+        samples=samples,
     )
 
 
@@ -235,7 +241,9 @@ def ask(
             reserve += 900
         budget = min(12_000, int((profile.input_limit - reserve) / 1.3))
         require(budget >= 350, "可用于检索的模型上下文不足，请缩短问题或仅发送问题。")
-        research = Research(project, inventory, question, budget, cancel, progress)
+        research = Research(
+            project, inventory, question, budget, cancel, progress, samples=context.samples
+        )
         research.investigate(profile, history, mode, context.focus)
         context = Context(research.label, research.content, project.origin)
     prompt = messages(profile, question, context, history)

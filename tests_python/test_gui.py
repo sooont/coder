@@ -613,3 +613,32 @@ def test_confirmed_new_file_is_revealed(qtbot, window, project, monkeypatch):
     assert project.read("ideas.md").text == "Note."
     qtbot.waitUntil(lambda: window.explorer.source is not None)
     assert window.explorer.source.rel == "ideas.md"
+
+
+def test_focus_import_is_shared_with_chat_until_static_scan_or_project_change(
+    window, qtbot, project, tmp_path
+):
+    from coder.workspace import Local
+
+    src = tmp_path / "lines.csv"
+    src.write_text("file,line,weight\nsrc/calc.py,2,80\n", encoding="utf8")
+    window.use_full()
+    window.focus()
+    explorer = window.explorer
+    explorer.start_scan(src)
+    qtbot.waitUntil(lambda: bool(explorer.samples))
+    assert window.context().samples is explorer.samples
+    assert "采样" in window.scope_label.text()
+    window.use_outline()
+    assert window.context().samples is None
+    window.use_repo()
+    assert window.context().samples is explorer.samples
+    explorer.start_scan()
+    qtbot.waitUntil(lambda: explorer.report is not None)
+    assert not window.context().samples
+    explorer.start_scan(src)
+    qtbot.waitUntil(lambda: bool(explorer.samples))
+    other = tmp_path / "other"
+    other.mkdir()
+    window.set_project(Local(other))
+    assert window.context().samples is None and explorer.samples is None

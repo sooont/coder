@@ -10,7 +10,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ..cli import get_project, parser, selection
-from ..config import CoderError, source_root
+from ..config import CoderError, require, source_root
 from ..intent import file_hint
 from ..remote import site_for
 from ..workspace import Local
@@ -31,6 +31,8 @@ def launch(args=None):
         site = site_for(args.site) if args.site and not args.folder else None
         choose = bool(site and site.choose and args.command == "gui")
         project = Local(source_root() or Path.cwd()) if choose else get_project(args)
+        samples = getattr(args, "profile", None)
+        require(not samples or not args.site, "请为本机项目导入采样。")
         win = Window(project, session=getattr(args, "session", None) or "")
         win.show()
         if choose:
@@ -39,6 +41,9 @@ def launch(args=None):
             sel = selection(project, args.selection)
             win.explorer.display(sel.source, sel.first, sel.last)
             QTimer.singleShot(0, lambda: win.open_draft(sel))
+        elif samples:
+            win.focus()
+            win.explorer.start_scan(samples)
         elif getattr(args, "source", False):
             win.explorer.reveal("src/coder/__main__.py")
         elif target := getattr(args, "open_file", None):

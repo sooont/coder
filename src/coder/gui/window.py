@@ -170,6 +170,7 @@ class Window(QMainWindow):
         self.main.addWidget(self.transcript, 1)
         self.composer_ui()
         self.explorer = Explorer()
+        self.explorer.samples_changed.connect(self.show_context)
         self.explorer.loaded.connect(self.on_root)
         self.explorer.load_failed.connect(self.root_failed)
         self.explorer.opened.connect(self.on_open)
@@ -873,7 +874,7 @@ class Window(QMainWindow):
                 if src and not self.explorer.isHidden()
                 else None
             )
-            return chat.repo_context(self.project, focus, full=self.full)
+            return chat.repo_context(self.project, focus, full=self.full, samples=self.explorer.samples)
         if self.include and self.overview:
             if (
                 isinstance(self.project, Local)
@@ -934,6 +935,8 @@ class Window(QMainWindow):
             self.scope_label.setText("只改聊天框  ·  Ctrl+Z 撤销")
             return
         mode = "远程只读" if self.project.remote else self.project.label
+        if c.samples:
+            mode += " · 热点使用已导入采样"
         if self.busy:
             return
         if self.profile and not c.repository and c.label:
