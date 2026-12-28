@@ -61,7 +61,16 @@ test(
       calls.some((x) => x.text || x.op === 'file'),
       false
     )
-    for (const op of ['apply', 'propose', 'changes', 'scan', 'permission'])
+    for (const op of [
+      'apply',
+      'propose',
+      'changes',
+      'scan',
+      'permission',
+      'authorPreview',
+      'authorSave',
+      'advise',
+    ])
       await assert.rejects(call(op), /远程目录只读/)
     await assert.rejects(call('file', { rel: '../outside.js' }), /有效/)
     assert.equal(await call('repo'), null)

@@ -22,6 +22,12 @@ The first request returns the entire view. The GUI then sends its project genera
 
 OpenCode reports [context compaction](https://opencode.ai/docs/cli/acp/) separately from assistant text. The GUI keeps these summaries out of replies and reports a failed summary or a tool-only turn. Opening a recovery draft starts a new read-only discussion without sending anything to the model.
 
+## Human editing
+
+[The selection editor](../web/author.js) keeps the unsaved text in the window. Each explicit request opens an isolated OpenCode discussion with tools disabled. [The reviewer](../lib/author.cjs) accepts a single bounded replacement inside the numbered draft. It returns plain feedback when the response cannot be located precisely. Typing cancels outstanding requests. The user can ignore, revise, or undo a suggestion before reviewing the complete change.
+
+Saving takes two requests. The host splices the draft into the selected local file, checks its version and returns a preview. Only a separate confirmation with the current proposal ID writes through the existing journal. The host checks the version again before replacing the file. These controls apply to this workflow. They do not revoke OS write access for other agents or restrict a separately approved Build command.
+
 ## Remote file browser
 
 Create `remote.json` in the Coder data directory, by default `~/.local/share/coder`. The local profile can nominate one trusted SSH host alias. Use a Linux host with Python 3 and an existing non-interactive SSH login with a verified host key.

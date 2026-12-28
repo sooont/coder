@@ -1,6 +1,6 @@
 {
   "name": "coder-workbench",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Local coding workbench with shared terminal and graphical sessions, reviewable changes and profile-guided code inspection",
   "license": "MIT",
   "bin": {

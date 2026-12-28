@@ -22,6 +22,8 @@ const usage = `
   coder gui --last                   继续最近的项目
   coder gui --session ses_…          直接打开本项目的指定会话
   coder gui --remote                 打开本机已配置的只读远程项目
+  coder write lib/file.js:12-18      打开选区草稿，按 Tab 采纳建议
+  coder suggest lib/file.js:12-18    只读评审选区，可追加一个问题
   coder setup                        图形化设置 API 地址、密钥和模型
   coder ask "问题"                    只读提问
   coder review "问题"                 只读审查，聚焦风险与测试
@@ -51,6 +53,10 @@ function parse(argv) {
     if (flags.has(args[i])) {
       opts[args[i].slice(2)] = true
       args.splice(i, 1)
+    } else if (args[i] === '--write' && args[0] === '_window') {
+      check(args[i + 1] && !opts.write, '请选择一处要写的代码。')
+      opts.write = args[i + 1]
+      args.splice(i, 2)
     } else if (args[i] === '--remote' && ['gui', '_window'].includes(args[0])) {
       opts.remote = true
       args.splice(i, 1)
@@ -85,6 +91,8 @@ function parse(argv) {
       'help',
       'ask',
       'review',
+      'write',
+      'suggest',
     ].includes(cmd)
   ) {
     check(!args.length && !opts.project && fs.existsSync(cmd), '未知命令。运行 coder help 查看帮助。')
@@ -180,6 +188,7 @@ async function windowServer(root, options) {
     persistent: !!options['no-open'],
     session: options.session,
     remote: options.remote,
+    write: options.write,
   })
   process.once('SIGINT', app.close)
   process.once('SIGTERM', app.close)
@@ -202,6 +211,7 @@ async function gui(root, options) {
   if (options['no-open'] || options.foreground) return windowServer(root, options)
   const args = [__filename, '_window', root]
   if (options.remote) args.push('--remote')
+  if (options.write) args.push('--write', options.write)
   if (options.session) args.push('--session', options.session)
   const child = spawn(process.execPath, args, {
     env: { ...process.env, CODER_SETUP: options.setup ? '1' : '' },
@@ -238,6 +248,29 @@ async function main(argv) {
   if (cmd === 'help') return console.log(usage)
   if (cmd === 'sample') return require('../lib/sample.cjs').sample()
   if (cmd === 'focus') return analyze(args, root)
+  if (cmd === 'write' || cmd === 'suggest') {
+    const writer = require('../lib/author.cjs')
+    const ref = writer.reference(root, args[0])
+    if (cmd === 'write') {
+      check(args.length === 1, '请指定一个选区。')
+      return gui(root, { ...opts, write: args[0] })
+    }
+    const draft = writer.section(root, ref).text
+    const { note, change, warning } = await writer.advise(root, profile.connection(), {
+      ref,
+      draft,
+      focus: args.slice(1).join(' '),
+    })
+    const print = (text) =>
+      console.log(text.replace(/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, ''))
+    print(note)
+    if (warning) print(warning)
+    if (change) {
+      print('L' + change.from + '–' + change.to + ' · 建议，未写入')
+      print('- ' + change.before.replaceAll('\n', '\n- ') + '\n+ ' + change.after.replaceAll('\n', '\n+ '))
+    }
+    return
+  }
   if (cmd === '_window') return windowServer(root, { ...opts, setup: process.env.CODER_SETUP === '1' })
   if (cmd === 'gui' || cmd === 'setup') return gui(root, { ...opts, setup: cmd === 'setup' })
   const c = profile.connection()

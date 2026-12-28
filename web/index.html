@@ -7,9 +7,11 @@
     <title>Coder</title>
     <link rel="icon" href="/coder.svg" />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/author.css" />
     <script defer src="/render.js"></script>
     <script defer src="/stream.js"></script>
     <script defer src="/file-panel.js"></script>
+    <script defer src="/author.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -101,6 +103,14 @@
                     title="讨论，只读"
                   >
                     <i data-icon="chat"></i>Discuss
+                  </button>
+                  <button
+                    type="button"
+                    id="write-current"
+                    data-act="write-current"
+                    title="我来写，按需查看局部建议"
+                  >
+                    <i data-icon="edit"></i>我来写
                   </button>
                   <button
                     type="button"

@@ -7,7 +7,7 @@ const { execFileSync } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
 const { once } = require('node:events')
 
-async function fixture({ secret, git = true } = {}) {
+async function fixture({ secret, git = true, inspectAdvice } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'coder-fixture-'))
   const root = path.join(temp, 'tiny project')
   fs.mkdirSync(root)
@@ -51,7 +51,11 @@ async function fixture({ secret, git = true } = {}) {
       res.writeHead(401).end()
       return
     }
-    const action = title ? 'Check addition' : actions.shift() || '**完成** · sum.js 已检查。'
+    const action = inspectAdvice
+      ? inspectAdvice(body)
+      : title
+        ? 'Check addition'
+        : actions.shift() || '**完成** · sum.js 已检查。'
     requests.push({
       title,
       tools: body.tools?.map((t) => t.function.name),

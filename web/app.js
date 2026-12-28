@@ -13,6 +13,7 @@
   let mode = 'discuss',
     refs = [],
     source = null,
+    authoring = null,
     editing = false,
     proposal = null,
     budget = 0,
@@ -516,6 +517,8 @@
   }
   function compose() {
     const busy = Boolean(session.busy)
+    $('write-current').hidden = !!session.remote
+    $('write-current').disabled = busy
     for (const k of ['discuss', 'build']) {
       $(k).setAttribute('aria-pressed', String(k === mode))
       $(k).disabled = busy || (!!session.remote && k === 'build')
@@ -696,7 +699,8 @@
     if (!dialog.open) dialog.showModal()
   }
   function dismiss() {
-    if (editing && $('editor').value !== source.original) {
+    if (authoring?.locked()) return
+    if (editing && (authoring ? authoring.dirty() : $('editor').value !== source.original)) {
       if (!confirm('放弃未保存的编辑？')) return
     }
     editing = false
@@ -938,7 +942,7 @@
   }
   const branchUI = { icon, esc, attr, hint }
   function markFile(hit, row) {
-    activeFile = { rel: hit.rel, line: hit.line }
+    activeFile = { rel: hit.rel, line: hit.line, dir: !!hit.dir }
     const tree = $('tree')
     const old = tree.querySelector('.current-file')
     if (old && old !== row) {
@@ -1510,7 +1514,7 @@
     }
   }
 
-  async function openSource(rel, at = 1) {
+  async function openSource(rel, at = 1, selection = null) {
     const origin = generation
     const seq = ++navigation
     const data = await rpc('file', { rel })
@@ -1519,6 +1523,13 @@
     data.lines = data.original.split('\n')
     data.start = data.end = Math.max(1, Math.min(Number(at) || 1, data.lines.length))
     source = data
+    if (selection) {
+      if (selection.version && selection.version !== data.version)
+        throw new Error('引用文件已变化，请重新选择。')
+      data.end = Math.max(data.start, Math.min(selection.end || data.start, data.lines.length))
+      writePart()
+      return
+    }
     viewCode()
   }
   function viewCode() {
@@ -1532,8 +1543,17 @@
         action('goto', '转到', '', 'text-btn') +
         '<span class="end">点击行号选取，Shift 多选</span></div><div id="code" tabindex="0"></div>',
       '<span class="selected-range" id="line-count"></span>' +
-        (session.remote ? '' : action('edit-file', '手动编辑', 'edit', 'btn')) +
-        action('quote', '引用到对话', 'at', 'btn primary'),
+        (session.remote ? '' : action('edit-file', '编辑全文件', '', 'text-btn')) +
+        action('quote', '引用到对话', 'at', session.remote ? 'btn primary' : 'btn') +
+        (session.remote
+          ? ''
+          : action(
+              'write-part',
+              '我来写',
+              'edit',
+              'btn primary',
+              ' title="编辑选区，按需查看 Coder 的建议"'
+            )),
       'source'
     )
     renderLines(f.start)
@@ -1580,6 +1600,32 @@
     root.classList.remove('mobile-tools')
     enter($('prompt').value.replace(/(^|\s)@[^\s]*$/, '$1'))
     locateFile({ rel, line: start }).catch(fault)
+  }
+  async function afterWrite() {
+    editing = false
+    dialog.close()
+    await refreshRepo()
+    if (hot) {
+      hot = null
+      errorFocus = '项目已修改，请刷新或重新分析。'
+      holdIntro = ''
+      if (tab === 'focus') focusPanel()
+    }
+    note('文件已更新。')
+  }
+  function writePart() {
+    if (session.remote || session.busy) throw new Error('请先回到空闲的本机项目。')
+    if (source.end - source.start >= 120) throw new Error('请把选区缩小到 120 行以内。')
+    setMode('discuss')
+    authoring = openAuthor(source, {
+      modal,
+      request,
+      saved: afterWrite,
+      fault,
+      close: dismiss,
+      effort: $('effort').value,
+    })
+    editing = true
   }
   function editFile() {
     if (session.remote) throw new Error('远程目录为只读。')
@@ -1932,6 +1978,21 @@
       case 'quote':
         quoteSelection()
         break
+      case 'write-part':
+        writePart()
+        break
+      case 'write-current': {
+        hideMenu()
+        const picked = refs.at(-1)
+        if (picked) await openSource(picked.rel, picked.start, picked)
+        else if (activeFile?.rel && !activeFile.dir)
+          await openSource(activeFile.rel, activeFile.line || 1, activeFile.line ? {} : null)
+        else {
+          showTools('files')
+          note('请点文件，选中要写的行，再点「我来写」。')
+        }
+        break
+      }
       case 'edit-file':
         editFile()
         break
@@ -1947,15 +2008,7 @@
         break
       case 'apply':
         await rpc('apply', { mode, id: d.id })
-        dialog.close()
-        await refreshRepo()
-        if (hot) {
-          hot = null
-          errorFocus = '项目已修改，请刷新或重新分析。'
-          holdIntro = ''
-          if (tab === 'focus') focusPanel()
-        }
-        note('文件已更新。')
+        await afterWrite()
         break
       case 'show-changes':
         showTools('changes')
@@ -2150,6 +2203,8 @@
     dismiss()
   })
   dialog.addEventListener('close', () => {
+    authoring?.dispose()
+    authoring = null
     editing = false
     $('modal').replaceChildren()
   })
@@ -2171,7 +2226,7 @@
     }).catch(() => {})
   })
   window.addEventListener('beforeunload', (e) => {
-    if (editing || session?.busy) {
+    if ((authoring ? authoring.dirty() : editing) || session?.busy) {
       e.preventDefault()
       e.returnValue = true
     }
@@ -2186,7 +2241,11 @@
     initialPanels()
     restoreLocation().catch(fault)
     connectWindow()
-    if (!settings.ready || fragment.includes('setup')) config()
+    if (settings.initialSelection) {
+      const ref = settings.initialSelection
+      await locateFile({ rel: ref.rel, line: ref.start })
+      await openSource(ref.rel, ref.start, ref).catch(fault)
+    } else if (!settings.ready || fragment.includes('setup')) config()
     else enter('')
   }
   init().catch((e) => {

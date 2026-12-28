@@ -153,6 +153,8 @@ async function checkReadOnly(page, app, p) {
     await page.locator('.current-file[data-line="2"]').click()
     await page.waitForSelector('#line-2.selected')
     assert.equal(await page.locator('[data-act=edit-file]').count(), 0)
+    assert.equal(await page.locator('[data-act=write-part]').count(), 0)
+    assert(!(await page.locator('#write-current').isVisible()))
     await page.locator('[data-act=quote]').click()
     await send('打开 ./preview.py:1')
     await page.waitForSelector('.current-file[data-line="1"]')
@@ -407,6 +409,7 @@ async function main() {
     await page.close()
     await windowCount(0)
     console.log('resume · stop · settings · narrow layout · OK')
+    await require('./author-browser.cjs')(browser, p)
   } catch (e) {
     console.error(
       'UI state:',
