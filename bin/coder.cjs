@@ -22,6 +22,7 @@ const usage = `
   coder gui --last                   继续最近的项目
   coder gui --session ses_…          直接打开本项目的指定会话
   coder gui --remote                 打开本机已配置的只读远程项目
+  coder gui --site 名称              选择已配置的远程机器或项目
   coder write lib/file.js:12-18      打开选区草稿，按 Tab 采纳建议
   coder suggest lib/file.js:12-18    只读评审选区，可追加一个问题
   coder setup                        图形化设置 API 地址、密钥和模型
@@ -56,6 +57,10 @@ function parse(argv) {
     } else if (args[i] === '--write' && args[0] === '_window') {
       check(args[i + 1] && !opts.write, '请选择一处要写的代码。')
       opts.write = args[i + 1]
+      args.splice(i, 2)
+    } else if (args[i] === '--site' && ['gui', '_window'].includes(args[0])) {
+      check(args[i + 1] && !args[i + 1].startsWith('-') && !opts.site, '--site 需要一个目标名称。')
+      opts.site = args[i + 1]
       args.splice(i, 2)
     } else if (args[i] === '--remote' && ['gui', '_window'].includes(args[0])) {
       opts.remote = true
@@ -100,6 +105,7 @@ function parse(argv) {
     cmd = 'terminal'
   }
   check(!opts.last || !opts.project, '--last 不能和明确指定的目录一起用。')
+  check(!opts.site || !(opts.remote || opts.session || opts.write), '--site 只能单独选择目标。')
   const root = profile.folder(opts.last ? profile.last() : opts.project || process.cwd())
   return { cmd, args, opts, root }
 }
@@ -188,6 +194,7 @@ async function windowServer(root, options) {
     persistent: !!options['no-open'],
     session: options.session,
     remote: options.remote,
+    site: options.site,
     write: options.write,
   })
   process.once('SIGINT', app.close)
@@ -211,6 +218,7 @@ async function gui(root, options) {
   if (options['no-open'] || options.foreground) return windowServer(root, options)
   const args = [__filename, '_window', root]
   if (options.remote) args.push('--remote')
+  if (options.site) args.push('--site', options.site)
   if (options.write) args.push('--write', options.write)
   if (options.session) args.push('--session', options.session)
   const child = spawn(process.execPath, args, {

@@ -38,7 +38,7 @@ In the GUI, type `open web/stream.js:9` to reveal a file and line. A named file 
 
 Choose **我来写** in a local file preview or run `coder write web/stream.js:5-19` to write a draft in a selected range. Press Ctrl+Enter to request one suggestion. The reviewer sees the draft, relative path and question and has no file or command tools. Press Tab in the code editor to accept up to six lines into the draft, Esc to dismiss, or Ctrl+Z to undo acceptance. Press Ctrl+S to preview the diff, then click **确认写入** to save. Changing the draft invalidates pending suggestions. Run `coder suggest web/stream.js:5-19 "Check the revision guard"` for text-only advice in a terminal.
 
-An optional [read-only remote project](docs/architecture.md#remote-file-browser) uses an existing SSH host alias. Run `coder gui --remote` after configuring the project. The browser keeps remote files out of model requests until you explicitly quote lines and send them.
+The [remote browser](docs/architecture.md#remote-file-browser) supports multiple trusted SSH aliases. Mention a configured destination in a message, use the project picker or run `coder gui --site dev`. Browsing is read-only. You decide when to share selected lines or a draft with the model.
 
 For an existing native engine and a project-local launch without installing global commands, use
 

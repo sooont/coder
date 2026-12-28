@@ -2,11 +2,11 @@
 
 // Suggestions are edits to a local textarea only. Saving is a separate operation
 // that consumes a reviewed, version-bound proposal from the host.
-function openAuthor(file, { modal, request, saved, fault, close, effort }) {
+function openAuthor(file, { modal, request, saved, fault, close, effort, origin }) {
   const { icon, esc, diff } = UI
   const $ = (id) => document.getElementById(id)
   const { rel, start, end, version } = file
-  const ref = { rel, start, end, version }
+  const ref = { rel, start, end, version, origin }
   const initial = file.lines.slice(start - 1, end).join('\n')
   const range = (a, b) => 'L' + a + (a === b ? '' : '–' + b)
   const selected = range(start, end)
@@ -28,7 +28,7 @@ function openAuthor(file, { modal, request, saved, fault, close, effort }) {
       )
       .join('')
   modal(
-    '我来写 · ' + rel + ' · ' + selected,
+    (origin ? '本机草稿 · 远程只读 · ' : '我来写 · ') + rel + ' · ' + selected,
     '<div id="write-workspace"><section class="write-main">' +
       '<div class="write-bar">' +
       icon('edit', 16) +
@@ -45,7 +45,7 @@ function openAuthor(file, { modal, request, saved, fault, close, effort }) {
       '</div>' +
       '<div class="write-foot">' +
       icon('lock', 14) +
-      '<span>只改 ' +
+      (origin ? '<span>仅在本机起草，不会写回远程文件 · ' : '<span>只改 ') +
       selected +
       '，灰色上下文只读</span></div></section>' +
       '<section class="write-aside"><div class="write-bar">' +
@@ -67,7 +67,7 @@ function openAuthor(file, { modal, request, saved, fault, close, effort }) {
       button('draft-back', '返回草稿') +
       button('draft-cancel', '关闭') +
       button('draft-preview', '预览差异', 'btn primary') +
-      button('draft-save', '确认写入', 'btn primary'),
+      button('draft-save', origin ? '复制选区草稿' : '确认写入', 'btn primary'),
     'author'
   )
   const editor = $('draft-code'),
@@ -254,7 +254,7 @@ function openAuthor(file, { modal, request, saved, fault, close, effort }) {
       preview = p
       $('draft-diff').innerHTML = diff(p.diff)
       $('modalError').hidden = true
-      status('核对 ' + selected + ' 的差异，尚未写入')
+      status(origin ? '只复制改后的选区，远程文件保持不变' : '核对 ' + selected + ' 的差异，尚未写入')
     } catch (e) {
       if (!listeners.signal.aborted) fault(e)
     } finally {
@@ -266,6 +266,15 @@ function openAuthor(file, { modal, request, saved, fault, close, effort }) {
   }
   async function save() {
     if (locked || !preview) return
+    if (origin) {
+      try {
+        await navigator.clipboard.writeText(editor.value)
+        status('已复制选区草稿，未写入远程文件。')
+      } catch {
+        fault(new Error('无法访问剪贴板。请返回草稿，在编辑区手动复制。'))
+      }
+      return
+    }
     lock(true)
     try {
       await request('authorSave', { id: preview.id })

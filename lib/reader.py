@@ -146,6 +146,15 @@ def run(request):
     with ExitStack() as stack:
         home = os.open(os.path.expanduser("~"), DIR_FLAGS)
         stack.callback(os.close, home)
+        if op == "projects":
+            # Project selection can see folder names only, never home files or links.
+            folders = [e["name"] for e in entries(home, "")
+                       if e["dir"] and not e["name"].startswith(".")]
+            if len(folders) > 750:
+                raise ValueError("large")
+            return sorted(folders, key=str.casefold)
+        if not request.get("root"):
+            raise ValueError("path")
         root = stack.enter_context(directory(home, request["root"]))
         if op == "tree":
             return tree(root, rel)

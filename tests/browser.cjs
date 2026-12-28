@@ -410,6 +410,7 @@ async function main() {
     await windowCount(0)
     console.log('resume · stop · settings · narrow layout · OK')
     await require('./author-browser.cjs')(browser, p)
+    await require('./navigation-browser.cjs')(browser, p)
   } catch (e) {
     console.error(
       'UI state:',

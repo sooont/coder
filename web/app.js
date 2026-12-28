@@ -204,7 +204,9 @@
       '</h1>' +
       '<p class="subtitle">' +
       (session.remote
-        ? '远程只读。输入文件名定位，选中并引用代码后再发给模型。'
+        ? session.remote.drafts
+          ? '选中代码后点「我来写」，在本机起草。远程文件保持只读。'
+          : '远程只读。提到文件名即可定位，选中并引用代码后再发给模型。'
         : mode === 'build'
           ? '修改文件和执行命令前，我会请你确认。'
           : '一起读代码、看证据，讨论值得动手的地方。') +
@@ -517,7 +519,7 @@
   }
   function compose() {
     const busy = Boolean(session.busy)
-    $('write-current').hidden = !!session.remote
+    $('write-current').hidden = !!session.remote && !session.remote.drafts
     $('write-current').disabled = busy
     for (const k of ['discuss', 'build']) {
       $(k).setAttribute('aria-pressed', String(k === mode))
@@ -527,7 +529,7 @@
       icon(mode === 'build' ? 'shield' : 'lock', 13) +
       (session.remote ? '远程只读' : mode === 'build' ? '逐项确认' : '只读讨论')
     $('prompt').placeholder = session.remote
-      ? '输入“打开 文件名”定位，引用代码后讨论'
+      ? '想看哪个文件，或者想讨论哪一段？'
       : mode === 'discuss'
         ? '讨论实现、定位瓶颈，或输入 / 查看命令'
         : '描述要修改的代码或要运行的测试'
@@ -566,6 +568,7 @@
       : ''
   }
   function enter(text = '', focus = true) {
+    clearChoices()
     $('prompt').value = text
     resize()
     if (focus) {
@@ -579,7 +582,117 @@
     el.style.height = Math.min(220, Math.max(56, el.scrollHeight)) + 'px'
     compose()
   }
-  async function submit() {
+  let carriedText = ''
+  function clearChoices() {
+    const bar = $('site-choices')
+    bar.hidden = true
+    bar.replaceChildren()
+    bar.onclick = null
+  }
+  function routeChoices(route, text) {
+    const choices = route.choices
+    const bar = $('site-choices')
+    bar.innerHTML =
+      '<span>' +
+      (route.unknown ? '还没定位到目标，可继续补充。' : '你想在哪里继续？') +
+      '</span>' +
+      join(choices, (site) =>
+        action(
+          'choose-site',
+          '打开' + site.name + (site.folder ? ' · ' + site.folder : ''),
+          'folder',
+          'chip',
+          attr('site', site.id)
+        )
+      ) +
+      action('discuss-only', '只讨论原话', 'chat', 'chip') +
+      action('clear-choices', '收起', 'close', 'text-btn')
+    bar.hidden = false
+    bar.onclick = (e) => {
+      const site = choices.find((x) => x.id === e.target.closest('button')?.dataset.site)
+      if (!site || $('prompt').value.trim() !== text) return
+      openSite(site, { text, task: text, path: remotePath(text) }, true).catch(fault)
+    }
+    $('prompt').focus()
+  }
+  async function pickFolder(site, route) {
+    modal(
+      site.name + ' · 选择项目',
+      '<div id="folder-list"><p class="hint"><span class="spin"></span> 正在读取项目目录…</p></div>',
+      action('dismiss', '取消')
+    )
+    const list = $('folder-list')
+    const current = () => dialog.open && list.isConnected
+    try {
+      const folders = await rpc('remoteFolders', { id: site.id })
+      if (!current()) return
+      // Put project names mentioned anywhere in the request first, without
+      // hiding the other folders or opening a guessed folder.
+      const text = route?.text?.toLowerCase() || ''
+      const mentioned = (name) => text.includes(name.toLowerCase())
+      folders.sort((a, b) => Number(mentioned(b)) - Number(mentioned(a)))
+      list.innerHTML =
+        hint('只列出家目录下的可见文件夹。选定后只读浏览该目录。') +
+        '<div class="searchbar">' +
+        icon('search', 15) +
+        '<input id="filter-folders" type="search" aria-label="筛选项目" placeholder="筛选项目"></div>' +
+        '<div id="project-choices" class="recent"></div>'
+      const filter = $('filter-folders'),
+        choices = $('project-choices')
+      const display = () => {
+        const q = filter.value.trim().toLowerCase()
+        choices.innerHTML =
+          join(
+            folders.filter((f) => f.toLowerCase().includes(q)),
+            (folder) => action('choose-folder', folder, 'folder', 'btn', attr('folder', folder))
+          ) || hint('没有匹配的项目。')
+      }
+      filter.oninput = display
+      choices.onclick = (e) => {
+        const folder = e.target.closest('button')?.dataset.folder
+        if (folder && folders.includes(folder)) switchSite(site, route, folder).catch(fault)
+      }
+      display()
+      filter.focus()
+    } catch (error) {
+      if (!current()) return
+      list.innerHTML = hint(error.message, 'alert') + action('retry-folders', '重试', 'refresh')
+      list.querySelector('button').onclick = () => pickFolder(site, route).catch(fault)
+    }
+  }
+  async function openSite(site, route, choose = false) {
+    const same = site.id === session.remote?.site
+    if (site.choose && (choose || !same)) return pickFolder(site, route)
+    await switchSite(site, route)
+  }
+  async function switchSite(site, route, folder) {
+    const same = site.id === session.remote?.site && (!folder || session.remote.folder === folder)
+    const entries = $$('.file-row[data-rel]').map((row) => row.dataset.rel)
+    let visible = entries
+    if (!same) {
+      const tree = await changeProject({ id: site.id, folder }, 'remote', route?.text)
+      visible = tree?.items.map((x) => x.rel) || []
+    } else {
+      if (dialog.open) dialog.close()
+      manualNavigation()
+      activeFile = null
+      selectTab('files')
+    }
+    root.classList.remove('hide-tools')
+    if (smallScreen()) root.classList.add('mobile-tools')
+    if (!route) return
+    const { task } = route
+    const path = route.path || visible.find((name) => name === task || name + '目录' === task)
+    carriedText = task
+    enter(task)
+    hideMenu()
+    if (path) {
+      const hit = await locateFile({ text: '打开 ' + path })
+      if (!hit) note('已打开项目。没有找到这个文件，你可以在右侧选择。')
+      else if (hit.matches) note('右侧有同名文件，请选择。')
+    } else if (task) note('已保留你的任务。在右侧选择文件即可继续。')
+  }
+  async function submit(discussOnly = false) {
     if (isSending || selectingProject) return
     if (session.busy) {
       update(await rpc('stop'))
@@ -589,24 +702,12 @@
     if (!text) return
     isSending = true
     try {
-      const remote = remoteRequest(text, settings.remote)
+      if (discussOnly) return await sendMessage(text, true)
+      const carried = !!carriedText && text === carriedText
+      const remote = !carried && remoteRequest(text, settings.remotes)
+      if (remote?.choices) return routeChoices(remote, text)
       if (remote) {
-        const connected = !!session.remote
-        if (!connected) await changeProject({ id: settings.remote.id }, 'remote')
-        enter('')
-        hideMenu()
-        if (remote.path) {
-          const hit = await locateFile({ text: '打开 ' + remote.path })
-          if (!hit) note('没有在该项目找到这个路径。')
-        } else {
-          root.classList.remove('hide-tools')
-          if (smallScreen()) root.classList.add('mobile-tools')
-          if (connected) {
-            manualNavigation()
-            activeFile = null
-            selectTab('files')
-          }
-        }
+        await openSite(remote.site, { ...remote, text })
         return
       }
       if (session.remote && /^(?:回到|返回|打开|切换到|切到)本机(?:项目)?[。！!]*$/.test(text)) {
@@ -614,7 +715,7 @@
         return
       }
       const ref = refs.at(-1)
-      const navigating = openVerb.test(text)
+      const navigating = !carried && openVerb.test(text)
       const pick = text.match(/^\/focus(?:\s+(\d+))?(?:\s|$)/)
       const candidate =
         pick && hot?.budgets.flatMap((b) => b.selected).find((x) => x.number === Number(pick[1] || 1))
@@ -624,7 +725,9 @@
       manualPanel = false
       holdReads = false
       let hit = await locateFile(
-        candidate ? { rel: candidate.rel, line: Number(line) || candidate.start } : { text }
+        candidate
+          ? { rel: candidate.rel, line: Number(line) || candidate.start }
+          : { text: carried ? remotePath(text) : text }
       )
       if (ref && !navigating && (hit === null || (hit?.rel === ref.rel && !hit.line)))
         hit = await locateFile({ rel: ref.rel, line: ref.start })
@@ -651,24 +754,29 @@
         return
       }
       if (!hit && navigating) {
-        note('没有在当前项目找到这个路径。请检查文件名或切换项目。')
+        if (remotePath(text)) note('没有在当前项目找到这个文件，原话已保留。')
+        routeChoices({ choices: settings.remotes, unknown: true }, text)
         return
       }
-      if (!settings.ready) return config()
-      if (/^\/(focus|measure|compare|hotpath|recheck)\b/.test(text)) mode = 'discuss'
-      const next = await rpc('send', {
-        text,
-        mode: session.remote ? 'discuss' : mode,
-        effort: $('effort').value,
-        refs,
-      })
-      refs = []
-      enter('')
-      hideMenu()
-      update(next)
+      await sendMessage(text)
     } finally {
       isSending = false
     }
+  }
+  async function sendMessage(text, discussOnly = false) {
+    if (!settings.ready) return config()
+    if (/^\/(focus|measure|compare|hotpath|recheck)\b/.test(text)) mode = 'discuss'
+    const next = await rpc('send', {
+      text,
+      mode: session.remote || discussOnly ? 'discuss' : mode,
+      effort: $('effort').value,
+      refs,
+    })
+    refs = []
+    carriedText = ''
+    enter('')
+    hideMenu()
+    update(next)
   }
 
   const makeField = (id, label, value = '', placeholder = '', type = 'text') =>
@@ -758,7 +866,7 @@
     $('existing-settings').hidden = custom
     $('custom-settings').hidden = !custom
   }
-  async function changeProject(args, name = 'project') {
+  async function changeProject(args, name = 'project', consumed) {
     if (selectingProject) throw new Error('正在切换项目，请稍候。')
     selectingProject = true
     const previous =
@@ -767,7 +875,7 @@
             root: session.root,
             id: session.id,
             file: activeFile,
-            text: remoteRequest($('prompt').value, settings.remote) ? '' : $('prompt').value,
+            text: $('prompt').value.trim() === consumed ? '' : $('prompt').value,
             refs,
           }
         : null
@@ -782,6 +890,7 @@
     progressSeq++
     $('file-activity').hidden = true
     settings = await rpc('settings')
+    carriedText = ''
     sessionId = ''
     mode = 'discuss'
     refs = []
@@ -806,6 +915,7 @@
     enter('')
     initialPanels(next.initialTree)
     if (name === 'remote') note('已打开 ' + next.name + ' · 远程只读')
+    return next.initialTree
   }
   async function returnLocal() {
     const previous = localReturn
@@ -831,20 +941,20 @@
         makeField('folder', '项目目录', local, '输入本机完整路径') +
         (settings.windows ? action('pick', '浏览', 'folder', 'btn', attr('target', 'folder')) : '') +
         '</div>' +
-        (session.remote
+        (session.remote || settings.remotes.length
           ? '<div class="minor recentLabel">远程只读</div><div class="recent">' +
-            action('local-project', '返回本机', 'folder', 'btn') +
-            '</div>'
-          : settings.remote
-            ? '<div class="minor recentLabel">远程只读</div><div class="recent">' +
+            (session.remote ? action('local-project', '返回本机', 'folder', 'btn') : '') +
+            join(settings.remotes, (site) =>
               action(
                 'remote-project',
-                settings.remote.name + ' · ' + settings.remote.folder,
+                site.name + ' · ' + (site.folder || '选择项目'),
                 'folder',
-                'btn'
-              ) +
-              '</div>'
-            : '') +
+                'btn',
+                attr('site', site.id)
+              )
+            ) +
+            '</div>'
+          : '') +
         '<div class="minor recentLabel">最近项目</div><div class="recent">' +
         join(
           quick,
@@ -1545,11 +1655,11 @@
       '<span class="selected-range" id="line-count"></span>' +
         (session.remote ? '' : action('edit-file', '编辑全文件', '', 'text-btn')) +
         action('quote', '引用到对话', 'at', session.remote ? 'btn primary' : 'btn') +
-        (session.remote
+        (session.remote && !session.remote.drafts
           ? ''
           : action(
               'write-part',
-              '我来写',
+              session.remote ? '我来写 · 本机草稿' : '我来写',
               'edit',
               'btn primary',
               ' title="编辑选区，按需查看 Coder 的建议"'
@@ -1614,13 +1724,14 @@
     note('文件已更新。')
   }
   function writePart() {
-    if (session.remote || session.busy) throw new Error('请先回到空闲的本机项目。')
+    if (session.busy || (session.remote && !session.remote.drafts)) throw new Error('这个项目暂不支持草稿。')
     if (source.end - source.start >= 120) throw new Error('请把选区缩小到 120 行以内。')
     setMode('discuss')
     authoring = openAuthor(source, {
       modal,
       request,
       saved: afterWrite,
+      origin: session.remote?.id,
       fault,
       close: dismiss,
       effort: $('effort').value,
@@ -1738,9 +1849,12 @@
             ['show-hot', '查看热点', 'activity'],
             ['scan', '分析项目', 'bars'],
           ]),
-      ...(settings.remote && !session.remote
-        ? [['remote-project', '打开' + settings.remote.name, 'folder']]
-        : []),
+      ...settings.remotes.map((site) => [
+        'remote-project',
+        '打开' + site.name,
+        'folder',
+        attr('site', site.id),
+      ]),
       ['settings', '模型设置', 'settings'],
     ]
     modal(
@@ -1754,7 +1868,7 @@
       $('commands').innerHTML =
         join(
           tasks.filter(([a, b]) => (a + ' ' + b).toLowerCase().includes(q)),
-          ([a, b, c]) => action(a, b, c, '')
+          ([a, b, c, attrs]) => action(a, b, c, '', attrs)
         ) +
         join(session.history.filter((x) => x.title.toLowerCase().includes(q)).slice(0, 8), (x) =>
           action('load', x.title, 'chat', '', attr('id', x.id))
@@ -1849,8 +1963,18 @@
         }
         break
       }
-      case 'remote-project':
-        await changeProject({ id: settings.remote.id }, 'remote')
+      case 'remote-project': {
+        const site = settings.remotes.find((x) => x.id === d.site)
+        if (site) await openSite(site, null, true)
+        break
+      }
+      case 'discuss-only':
+        clearChoices()
+        await submit(true)
+        break
+      case 'clear-choices':
+        clearChoices()
+        $('prompt').focus()
         break
       case 'local-project':
         await returnLocal()
@@ -2145,6 +2269,7 @@
   document.addEventListener('input', (e) => {
     const target = e.target
     if (target.id === 'prompt') {
+      clearChoices()
       resize()
       clearTimeout(queryTimer)
       queryTimer = setTimeout(() => suggest().catch(fault), session.remote ? 300 : 65)
@@ -2182,6 +2307,7 @@
       return
     }
     if (e.key === 'Escape') {
+      clearChoices()
       hideMenu()
       root.classList.remove('mobile-nav', 'mobile-tools')
     }
@@ -2203,6 +2329,8 @@
     dismiss()
   })
   dialog.addEventListener('close', () => {
+    // A queued close from the last dialog can arrive after the next one opens.
+    if (dialog.open) return
     authoring?.dispose()
     authoring = null
     editing = false
@@ -2239,9 +2367,12 @@
     settings = await rpc('settings')
     update(await rpc('state'))
     initialPanels()
-    restoreLocation().catch(fault)
+    if (!settings.initialSelection && !settings.initialSite) restoreLocation().catch(fault)
     connectWindow()
-    if (settings.initialSelection) {
+    if (settings.initialSite) {
+      const site = settings.remotes.find((x) => x.id === settings.initialSite)
+      if (site) await openSite(site, null, true).catch(fault)
+    } else if (settings.initialSelection) {
       const ref = settings.initialSelection
       await locateFile({ rel: ref.rel, line: ref.start })
       await openSource(ref.rel, ref.start, ref).catch(fault)

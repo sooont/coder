@@ -30,11 +30,18 @@ Saving takes two requests. The host splices the draft into the selected local fi
 
 ## Remote file browser
 
-Create `remote.json` in the Coder data directory, by default `~/.local/share/coder`. The local profile can nominate one trusted SSH host alias. Use a Linux host with Python 3 and an existing non-interactive SSH login with a verified host key.
+Create `remote.json` in the Coder data directory, by default `~/.local/share/coder`. Use a Linux host with Python 3 and an existing non-interactive SSH login with a verified host key.
 
 ```json
-{"name":"dev","host":"my-dev-host","root":"projects/sample","aliases":["devbox"],"project":"Sample"}
+[
+  {"name":"dev","host":"my-dev-host","root":"projects/sample","aliases":["devbox"],"project":"Sample"},
+  {"name":"lab","host":"my-lab-host","choose":true,"drafts":true}
+]
 ```
+
+The original single-object form still works. `coder gui --remote` uses the first fixed root. `coder gui --site lab` selects one named destination. With `choose` the picker lists visible top-level folders in the SSH user's home. The server accepts only a folder offered for that destination in the current workspace. Each choice gets its own local session directory. Choose either `root` or `choose` per entry.
+
+The GUI matches known destination names and aliases locally in user messages. It keeps the task in the composer. Ambiguous matches show options beside the original text. Matching is heuristic. The model cannot initiate connections. With `drafts` enabled a selected range can be edited in a local textarea and submitted for isolated review. The preview offers to copy that range and creates no writable proposal. All remote sessions reject file writes.
 
 Use `coder gui --remote`, the GUI project picker or `/open dev`. The project root is relative to the SSH user's home. [The SSH adapter](../lib/remote.cjs) passes a fixed [reader](../lib/reader.py) to isolated Python over stdin. The project tree stays on the host. Requests list a directory, locate or search names, or read a UTF-8 file up to 2 MiB. The reader opens path components relative to directory descriptors without following symbolic links. It neither installs a service nor edits remote files. Use only trusted SSH configuration and a trusted host.
 

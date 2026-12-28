@@ -827,6 +827,20 @@ pre {
 #compose:focus-within {
   border-color: #506b65;
 }
+#site-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 2px 0 6px;
+  max-height: 26dvh;
+  overflow: auto;
+  border-bottom: 1px solid var(--line);
+}
+#site-choices > span {
+  color: var(--muted);
+  font-size: 12px;
+}
 #refs {
   display: flex;
   gap: 6px;
