@@ -105,6 +105,81 @@ async function checkStream(page, app) {
   console.log('late tools · equal-length updates · stale delta recovery · full DOM parity')
 }
 
+async function checkReadOnly(page, app, p) {
+  const remotes = require('../lib/remote.cjs')
+  const Original = remotes.Remote
+  const project = { name: '测试机', aliases: ['testbox'], host: 'fixture-alias', root: 'code/project' }
+  fs.writeFileSync(path.join(process.env.CODER_HOME, 'remote.json'), JSON.stringify(project))
+  let offline = false
+  const demo = { items: ['preview.py', 'next.py'].map((rel) => ({ rel, name: rel, dir: false })) }
+  remotes.Remote = class extends Original {
+    constructor(id) {
+      super(id)
+      this.request = async ({ op, rel }) => {
+        if (offline) throw Error('SSH 测试断线')
+        if (op === 'tree') return demo
+        if (op === 'locate' && demo.items.some((row) => row.rel === rel))
+          return { rel, dir: false, branches: [demo] }
+        if (op === 'file' && rel === 'preview.py') return { rel, text: 'a = 1\nb = 2\n' }
+        throw Error('unexpected mock operation')
+      }
+    }
+  }
+  try {
+    await page.reload()
+    await page.waitForSelector('.file-row[data-rel="sum.js"]')
+    const prompt = page.locator('#prompt')
+    const send = async (text) => {
+      await prompt.fill(text)
+      await page.locator('#send').click()
+    }
+    await send('打开 sum.js:1')
+    await page.waitForSelector('.current-file[data-rel="sum.js"][data-line="1"]')
+    await prompt.fill('保留本地草稿')
+    await page.locator('#project').click()
+    await page.locator('#modal [data-act=remote-project]').click()
+    await page.waitForSelector('.file-origin')
+    await page.waitForSelector('.file-row[data-rel="preview.py"]')
+    assert(await page.locator('#build').isDisabled())
+    assert.equal(await prompt.inputValue(), '')
+    offline = true
+    await page.locator('[data-tab=files]').click()
+    await page.waitForSelector('[data-act=retry-files]')
+    assert.match(await page.locator('#tree').textContent(), /SSH 测试断线/)
+    offline = false
+    await page.locator('[data-act=retry-files]').click()
+    await page.waitForSelector('.file-row[data-rel="preview.py"]')
+    await send('打开 preview.py:2')
+    await page.locator('.current-file[data-line="2"]').click()
+    await page.waitForSelector('#line-2.selected')
+    assert.equal(await page.locator('[data-act=edit-file]').count(), 0)
+    await page.locator('[data-act=quote]').click()
+    await send('打开 ./preview.py:1')
+    await page.waitForSelector('.current-file[data-line="1"]')
+    assert.match(await page.locator('#refs').textContent(), /preview\.py:2/)
+    await send('帮我看 next.py 第 3 行')
+    await page.waitForSelector('.current-file[data-rel="next.py"][data-line="3"]')
+    assert.equal(await prompt.inputValue(), '帮我看 next.py 第 3 行')
+    assert.equal(app.bench.items.length, 0)
+    await send('打开测试机')
+    await page.waitForSelector('.file-row[data-rel="preview.py"]')
+    assert.equal(await page.locator('.current-file').count(), 0)
+    await page.locator('.file-origin [data-act=local-project]').click()
+    await page.waitForSelector('.current-file[data-rel="sum.js"][data-line="1"]')
+    assert.equal(await prompt.inputValue(), '保留本地草稿')
+    assert.doesNotMatch(await page.locator('#refs').textContent(), /preview\.py/)
+    await send('打开testbox')
+    await page.waitForSelector('.file-origin')
+    await send('返回本机')
+    await page.waitForSelector('.current-file[data-rel="sum.js"]')
+    assert.equal(app.bench.remote, null)
+    assert.equal(p.requests.length, 0)
+    console.log('remote tree · offline retry · quote privacy · local draft and selection restored')
+  } finally {
+    remotes.Remote = Original
+  }
+}
+
 async function main() {
   const p = await fixture()
   const app = await require('../lib/server.cjs').start(p.root)
@@ -139,10 +214,20 @@ async function main() {
     await wait('.file-row')
     assert.equal(await el('#discuss').getAttribute('aria-pressed'), 'true')
     console.log('ready · OpenCode ACP')
+    await checkReadOnly(page, app, p)
     await click('.file-row[data-rel="sum.js"]')
     await click('#line-1 button')
     await click('[data-act=quote]')
     assert.match(await el('#refs').textContent(), /sum\.js:1/)
+    await submit('打开 “sum.test.js” 第 2 行')
+    await wait('.current-file[data-rel="sum.test.js"][data-line="2"]')
+    assert.equal(await el('#prompt').inputValue(), '')
+    await submit('跳转到 missing.js')
+    await page.waitForFunction(() => document.getElementById('toast').textContent.includes('没有在当前项目'))
+    assert.equal(await el('#prompt').inputValue(), '跳转到 missing.js')
+    assert.match(await el('#refs').textContent(), /sum\.js:1/)
+    assert.equal(app.bench.items.length, 0)
+    assert.equal(p.requests.length, 0)
     p.actions.push(p.read, '**第 1 行** · `sum.js:1` 需要更正。\n\n```js\nreturn a+b\n```')
     await submit('检查求和，暂时别改')
     await wait('.bot .inline-code')
@@ -237,6 +322,51 @@ async function main() {
     assert.equal(app.bench.session, null)
     console.log('checkpoint recovery · draft and references · no automatic resubmission')
     await checkStream(page, app)
+    await click('#new-session')
+    await wait('.welcome')
+    const nested = path.join(p.root, 'src', 'lib', 'helper.js')
+    fs.mkdirSync(path.dirname(nested), { recursive: true })
+    fs.writeFileSync(nested, '// helper\nfunction helper() { return 3 }\n')
+    await click('[data-tab=changes]')
+    await submit('打开 src/lib/helper.js:2')
+    await wait('.current-file[data-rel="src/lib/helper.js"][data-line="2"]')
+    assert.equal(await el('#tree .expanded').count(), 2)
+    assert.equal(app.bench.items.length, 0)
+    await click('.current-file')
+    await wait('#line-2.selected')
+    await page.keyboard.press('Escape')
+    p.actions.push(p.read, 'Named request checked')
+    await submit('帮我看看 helper.js 第 2 行')
+    await page.waitForFunction(() =>
+      document.querySelector('#messages').textContent.includes('Named request checked')
+    )
+    await idle()
+    assert.equal(await el('.current-file').getAttribute('data-rel'), 'src/lib/helper.js')
+    await click('[data-tab=changes]')
+    p.actions.push(p.read, 'Unprompted read')
+    await submit('请自己找到求和的实现')
+    await page.waitForFunction(() =>
+      document.querySelector('#messages').textContent.includes('Unprompted read')
+    )
+    await wait('.current-file[data-rel="sum.js"]')
+    await idle()
+    await click('[data-tab=changes]')
+    app.bench.update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'late-read',
+      kind: 'read',
+      name: 'read',
+      rawInput: { path: nested },
+      status: 'completed',
+    })
+    await wait('#messages details.tool:last-of-type')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#messages').textContent.includes('helper.js') &&
+        document.querySelectorAll('#messages details.tool').length >= 3
+    )
+    assert(await el('[data-tab=changes]').evaluate((b) => b.classList.contains('active')))
+    console.log('file tree · explicit line · user pin · model read · manual tab wins')
     await click('.sidebarBottom [data-act=settings]')
     await wait('#url')
     assert.equal(await el('#url').inputValue(), p.address)

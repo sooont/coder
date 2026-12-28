@@ -21,6 +21,7 @@ const usage = `
   coder gui [目录]                   打开图形工作台
   coder gui --last                   继续最近的项目
   coder gui --session ses_…          直接打开本项目的指定会话
+  coder gui --remote                 打开本机已配置的只读远程项目
   coder setup                        图形化设置 API 地址、密钥和模型
   coder ask "问题"                    只读提问
   coder review "问题"                 只读审查，聚焦风险与测试
@@ -49,6 +50,9 @@ function parse(argv) {
     }
     if (flags.has(args[i])) {
       opts[args[i].slice(2)] = true
+      args.splice(i, 1)
+    } else if (args[i] === '--remote' && ['gui', '_window'].includes(args[0])) {
+      opts.remote = true
       args.splice(i, 1)
     } else if (args[i] === '--session' && ['gui', '_window'].includes(args[0])) {
       check(
@@ -172,7 +176,11 @@ async function analyze(args, root) {
 async function windowServer(root, options) {
   const { start } = require('../lib/server.cjs')
   profile.remember(root)
-  const app = await start(root, { persistent: !!options['no-open'], session: options.session })
+  const app = await start(root, {
+    persistent: !!options['no-open'],
+    session: options.session,
+    remote: options.remote,
+  })
   process.once('SIGINT', app.close)
   process.once('SIGTERM', app.close)
   if (options['no-open']) {
@@ -193,6 +201,7 @@ async function windowServer(root, options) {
 async function gui(root, options) {
   if (options['no-open'] || options.foreground) return windowServer(root, options)
   const args = [__filename, '_window', root]
+  if (options.remote) args.push('--remote')
   if (options.session) args.push('--session', options.session)
   const child = spawn(process.execPath, args, {
     env: { ...process.env, CODER_SETUP: options.setup ? '1' : '' },
@@ -209,7 +218,7 @@ async function gui(root, options) {
         )
       )
     }
-    const timer = setTimeout(fail, options.session ? 150000 : 20000)
+    const timer = setTimeout(fail, options.session ? 150000 : options.remote ? 32000 : 20000)
     child.once('error', fail)
     child.once('exit', fail)
     child.once('message', (msg) => {

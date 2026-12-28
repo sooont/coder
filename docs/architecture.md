@@ -22,6 +22,18 @@ The first request returns the entire view. The GUI then sends its project genera
 
 OpenCode reports [context compaction](https://opencode.ai/docs/cli/acp/) separately from assistant text. The GUI keeps these summaries out of replies and reports a failed summary or a tool-only turn. Opening a recovery draft starts a new read-only discussion without sending anything to the model.
 
+## Remote file browser
+
+Create `remote.json` in the Coder data directory, by default `~/.local/share/coder`. The local profile can nominate one trusted SSH host alias. Use a Linux host with Python 3 and an existing non-interactive SSH login with a verified host key.
+
+```json
+{"name":"dev","host":"my-dev-host","root":"projects/sample","aliases":["devbox"],"project":"Sample"}
+```
+
+Use `coder gui --remote`, the GUI project picker or `/open dev`. The project root is relative to the SSH user's home. [The SSH adapter](../lib/remote.cjs) passes a fixed [reader](../lib/reader.py) to isolated Python over stdin. The project tree stays on the host. Requests list a directory, locate or search names, or read a UTF-8 file up to 2 MiB. The reader opens path components relative to directory descriptors without following symbolic links. It neither installs a service nor edits remote files. Use only trusted SSH configuration and a trusted host.
+
+The GUI uses a separate local session directory for each host alias and root. Remote discussions disable agent tools. Select lines in a preview, attach them and send the question to let the configured model see that selection. The app rechecks the file contents before sending. Quotes and conversations can persist in local OpenCode history. Filters cannot identify all sensitive data, so review every selection before sending it.
+
 ## Where to start reading
 
 | Question | Source |

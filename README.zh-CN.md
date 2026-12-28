@@ -50,6 +50,30 @@ node bin/coder.cjs setup
 node bin/coder.cjs gui D:\projects\example
 ```
 
+## 文件树跟随对话
+
+在输入框中写 `打开 web/stream.js:9`，右侧会展开父目录并定位第 9 行。点高亮文件即可预览。用 `帮我看 web/stream.js 第 9 行，漏了一次更新会怎样？` 可以一边定位一边提问。文件名不唯一时，请从候选里点选，或用 `./` 明确指定项目根目录。含空格的路径请加引号。
+
+你点名的文件优先。没有点名时，文件树跟随本轮成功的读取操作。切换面板、搜索或手动浏览后，模型在这一轮的后续读取不会抢走你的选择。
+
+### 可选的远程只读目录
+
+如果已有可非交互登录的 SSH 别名，在本机的 `%USERPROFILE%\.local\share\coder\remote.json` 保存一份配置。使用 `CODER_HOME` 时放在该目录中。`host` 是本机已有的可信主机别名。`root` 是相对于远端用户主目录的项目路径。不要填密码或密钥。远程主机需要 Linux 和 Python 3。
+
+```json
+{
+  "name": "开发机",
+  "aliases": ["devbox"],
+  "host": "my-dev-host",
+  "root": "projects/sample",
+  "project": "Sample"
+}
+```
+
+在图形端输入 `打开开发机`，或运行 `coder gui --remote`。也可点左上角项目名选择远程目录。远程会话和本机项目分开，右侧的“返回本机”会回到切换前的项目。
+
+远程面板只列目录、查找文件、预览不超过 2 MiB 的 UTF-8 文本。浏览文件不会自动把源码交给模型。讨论前点行号，按 Shift 选多行，点“引用到对话”，检查后再发送。发送时会复核文件版本。模型会收到你发送的问题和引用，OpenCode 在本机保存会话。远程模式禁用 Build、改动和热点分析。
+
 ## 常用命令
 
 | 命令 | 用途 |
@@ -57,6 +81,7 @@ node bin/coder.cjs gui D:\projects\example
 | `coder` 或 `coder D:\projects\repo` | 打开 OpenCode 终端 |
 | `coder gui` 或 `coder gui --last` | 打开当前目录或最近项目 |
 | `coder gui --session ses_…` | 在图形端继续指定会话 |
+| `coder gui --remote` | 浏览已配置的远程项目 |
 | `coder gui --no-open` | 在前台提供本机网页，私密链接仅供本机浏览器使用，Ctrl+C 关闭 |
 | `coder doctor` | 核对引擎、ACP 版本和当前项目的会话。自定义服务需另用 `ask` 实测 |
 | `coder setup` | 更换连接 |

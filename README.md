@@ -34,6 +34,10 @@ coder resume
 
 To reopen a conversation in the GUI, run `coder gui --session ID` in the same project. Replace `ID` with an entry from `coder sessions`. The window starts in Discuss mode. If the model runs out of steps or fails to summarize a long conversation, **带问题新聊** opens an unsent draft in a fresh discussion. Check the prompt and references before you send it.
 
+In the GUI, type `open web/stream.js:9` to reveal a file and line. A named file takes priority over later tool reads. With no named target, the tree follows successful reads until you manually navigate. Choose a path when several files have the same name.
+
+An optional [read-only remote project](docs/architecture.md#remote-file-browser) uses an existing SSH host alias. Run `coder gui --remote` after configuring the project. The browser keeps remote files out of model requests until you explicitly quote lines and send them.
+
 For an existing native engine and a project-local launch without installing global commands, use
 
 ```powershell

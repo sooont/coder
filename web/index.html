@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/render.js"></script>
     <script defer src="/stream.js"></script>
+    <script defer src="/file-panel.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -155,6 +156,9 @@
             data-icon="close"
           ></button>
         </header>
+        <div id="file-activity" role="status" hidden>
+          <span class="spin"></span><span id="file-progress"></span>
+        </div>
         <div id="panel"></div>
       </aside>
       <button id="shade" aria-label="关闭侧栏" data-act="shade"></button>
