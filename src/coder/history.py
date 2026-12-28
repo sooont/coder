@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 import sqlite3
 import time
@@ -24,6 +25,11 @@ class Turn:
     question: str
     answer: str
     context: str
+
+    @property
+    def refs(self) -> tuple[str, ...]:
+        """Only the workbench's source locations, never guessed links in Markdown."""
+        return tuple(s for s in self.context.splitlines()[1:] if re.fullmatch(r"[^:]+:\d+-\d+", s))
 
 
 class History:

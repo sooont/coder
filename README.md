@@ -2,7 +2,9 @@
 
 [中文指南](README.zh-CN.md) · [Native desktop and CLI](docs/python.md) · [Profile formats](docs/profiles.md) · [Contributing](CONTRIBUTING.md)
 
-**Coder 0.7** is a native Python workbench for developers who maintain their own code. Start with a half-written expression or a few lines of pseudocode. Keep the algorithm, interfaces and trade-offs in your hands. Ask for one small improvement and the reason it matters.
+**Coder 0.8** is a native Python workbench for developers who maintain their own code. Ask a question about a project, open the lines behind the answer, and work on one change in the same chat. You decide what to write and what to keep.
+
+The read-only agent can look up definitions, find callers and read selected ranges. Click the scope below the composer to enable it for a local project and model. `coder stats --lines` runs entirely on your machine. `coder ask --repo "Where is this request validated?"` can send matching paths and excerpts to the configured model.
 
 ![One-line review in the native desktop with a local test fixture](docs/native-review.png)
 

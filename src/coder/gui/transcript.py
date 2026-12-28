@@ -9,27 +9,24 @@ from PySide6.QtCore import QByteArray, Qt, QTimer, Signal
 from PySide6.QtGui import QTextDocument, QTextOption
 from PySide6.QtWidgets import (
     QApplication,
-    QHBoxLayout,
-    QPushButton,
+    QMenu,
     QScrollArea,
     QSizePolicy,
     QTextBrowser,
-    QWidget,
 )
 
-from .style import button, clip, label, line, mark, pane, row
+from .style import button, clip, label, mark, pane, row
 
 ALIGN = Qt.AlignmentFlag
 PROMPTS = [
     (
         "code",
-        "#8eb7ff",
-        "读懂这个项目",
+        "了解项目",
         "从目录和入口入手，梳理关键路径",
         "这个代码库是做什么的？请指出入口和下一步最值得读的文件。",
     ),
-    ("pulse", "#80e3bf", "找到值得优化的代码", "按 0.1% 或 1% 的阅读范围筛选函数", ""),
-    ("pencil", "#c8a7ff", "一起打磨一处改动", "选择几行代码，由你写，Coder 给建议", ""),
+    ("pulse", "查找热点", "按 0.1% 或 1% 的阅读范围筛选函数", ""),
+    ("pencil", "打磨代码", "选择几行代码，由你写，Coder 给建议", ""),
 ]
 
 
@@ -43,7 +40,7 @@ class RichText(QTextBrowser):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setStyleSheet("QTextBrowser{font-size:15px;color:#dde5ee;}")
+        self.setStyleSheet("QTextBrowser{font-size:15px;color:#e9e9eb;}")
         self.document().setDocumentMargin(2)
         self.document().documentLayout().documentSizeChanged.connect(self.fit)
         self.setMinimumWidth(1)
@@ -72,103 +69,87 @@ class RichText(QTextBrowser):
         event.ignore()
 
 
-class Prompt(QPushButton):
-    def __init__(self, symbol, color, title, caption, action):
-        super().__init__()
-        self.setObjectName("actionCard")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName(title)
-        self.setMinimumHeight(70)
-        outer = QHBoxLayout(self)
-        outer.setContentsMargins(16, 10, 16, 10)
-        outer.setSpacing(14)
-        badge, content = pane(style="badge", pad=9)
-        badge.setStyleSheet("QWidget#badge{background:#24" + color[1:] + "; border-radius:9px;}")
-        badge.setFixedSize(38, 38)
-        content.addWidget(mark(symbol, 20, color))
-        outer.addWidget(badge)
-        box, words = pane(gap=3)
-        head, sub = label(title), label(caption, "muted")
-        head.setStyleSheet("font-weight:600;color:#e8eff9;")
-        words.addWidget(head)
-        words.addWidget(sub)
-        outer.addWidget(box, 1)
-        outer.addWidget(mark("arrow", 17))
-        self.clicked.connect(lambda: action())
-        for child in self.findChildren(QWidget):
-            child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-
-
 class Transcript(QScrollArea):
-    prompt = Signal(int)
+    occupied = Signal(bool)
+    reference = Signal(str)
 
     def __init__(self):
         super().__init__()
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.content, self.column = pane(pad=(26, 12, 26, 8), gap=12)
+        self.content, self.column = pane(pad=(24, 20, 24, 16), gap=22)
         self.previous_end = 0
         self.verticalScrollBar().rangeChanged.connect(self.follow_resize)
         self.setWidget(self.content)
         self.column.setAlignment(ALIGN.AlignTop)
-        self.welcome, self.welcome_body = pane(gap=12)
-        self.welcome_body.addSpacing(30)
-        self.welcome_body.addWidget(mark("brand", 50), alignment=ALIGN.AlignHCenter)
-        self.welcome_body.addWidget(label("一起读懂关键代码", "hero"), alignment=ALIGN.AlignHCenter)
-        self.intro = label("", "muted", True)
-        self.intro.setAlignment(ALIGN.AlignCenter)
-        self.welcome_body.addWidget(self.intro)
-        self.welcome_body.addSpacing(15)
-        for i, (symbol, color, title, caption, _) in enumerate(PROMPTS):
-            prompt = Prompt(symbol, color, title, caption, lambda n=i: self.prompt.emit(n))
-            prompt.setMaximumWidth(585)
-            box, buttons = pane(horizontal=True)
-            buttons.addStretch(1)
-            buttons.addWidget(prompt, 15)
-            buttons.addStretch(1)
-            self.welcome_body.addWidget(box)
-        self.column.addWidget(self.welcome)
         self.messages = []
+        self.bubbles = []
         self.streaming = None
         self.text = ""
         self.tick = QTimer(self, interval=75, singleShot=True)
         self.tick.timeout.connect(self.render_partial)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        width = self.viewport().width()
+        pad = max(24, (width - 776) // 2)
+        self.column.setContentsMargins(pad, 20, pad, 16)
+        for view, preferred in self.bubbles:
+            view.setFixedWidth(min(preferred, max(120, int((width - 2 * pad) * 0.78) - 28)))
+            view.parentWidget().setFixedWidth(view.width() + 26)
+
     def clear(self, project, turns=()):
         self.tick.stop()
         self.streaming = None
         self.messages.clear()
-        while self.column.count() > 1:
-            w = self.column.takeAt(1).widget()
-            if w:
-                w.hide()
-                w.deleteLater()
-        self.welcome.setVisible(not turns)
-        self.intro.setText(
-            clip(project.label, 46) + ("  ·  远程只读" if project.remote else "  ·  本机项目")
-        )
+        self.bubbles.clear()
+        while self.column.count():
+            w = self.column.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
+        self.occupied.emit(bool(turns))
         for t in turns:
             self.add(t.question, True, t.context)
             self.add(t.answer, False)
+            self.sources(t)
         if turns:
             self.bottom()
 
     def add(self, text, user, caption="", plain=False):
-        self.welcome.hide()
-        if self.messages:
-            self.column.addWidget(line())
-        box, body = pane(pad=(0, 6, 0, 3), gap=8)
-        copy = button("", symbol="copy", hint="复制这条消息")
-        name = label("你" if user else "Coder", "mint" if not user else "title")
-        row(
-            body,
-            mark("ask" if user else "brand", 21),
-            name,
-            label(clip(caption, 38), "small"),
-            None,
-            copy,
-        )
+        if not self.messages:
+            self.occupied.emit(True)
         view = RichText()
+        copy = button("", symbol="copy", hint="复制这条消息")
+        copy.setFixedSize(26, 26)
+        if user:
+            box, outer = pane(horizontal=True, gap=8)
+            outer.addStretch()
+            outer.addWidget(copy, alignment=ALIGN.AlignBottom)
+            bubble, body = pane(style="bubble", pad=(13, 8, 13, 5), gap=2, frame=True)
+            view.setParent(bubble)
+            view.ensurePolished()
+            preferred = (
+                max(view.fontMetrics().horizontalAdvance(line) for line in text.split("\n")) + 16
+            )
+            preferred = max(36, preferred)
+            self.bubbles.append((view, preferred))
+            view.setFixedWidth(
+                min(preferred, max(120, int(min(self.viewport().width() - 48, 776) * 0.78) - 28))
+            )
+            bubble.setFixedWidth(view.width() + 26)
+            view.setToolTip(caption.split("\n")[0])
+            outer.addWidget(bubble)
+        else:
+            box, body = pane(gap=5)
+            row(
+                body,
+                mark("brand", 19),
+                label("Coder", "author"),
+                label(clip(caption, 40), "small"),
+                None,
+                copy,
+            )
+            self.last_body = body
         view.show_text(text, markdown=not (user or plain) and bool(text))
         body.addWidget(view)
         self.column.addWidget(box)
@@ -176,6 +157,33 @@ class Transcript(QScrollArea):
         copy.clicked.connect(lambda: QApplication.clipboard().setText(entry[1]))
         self.messages.append(entry)
         return entry
+
+    def sources(self, turn):
+        if not turn.refs:
+            if turn.context.startswith("本机统计"):
+                self.last_body.addWidget(label(turn.context, "small"))
+            return
+        refs = turn.refs
+        caption = turn.context.splitlines()[0]
+        open_btn = button(caption, symbol="file", style="evidence", hint="\n".join(refs))
+
+        def choose():
+            if len(refs) == 1:
+                self.reference.emit(refs[0])
+                return
+            m = QMenu(open_btn)
+            for ref in refs:
+                m.addAction(ref.replace("&", "&&"), lambda checked=False, r=ref: self.reference.emit(r))
+            m.exec(open_btn.mapToGlobal(open_btn.rect().bottomLeft()))
+            m.deleteLater()
+
+        open_btn.clicked.connect(choose)
+        row(self.last_body, open_btn, None)
+
+    def status(self, message):
+        if self.streaming and not self.text:
+            self.streaming[0].show_text(message)
+            self.bottom(force=False)
 
     def begin(self, question, caption):
         self.add(question, True, caption)
@@ -196,12 +204,14 @@ class Transcript(QScrollArea):
             self.streaming[0].show_text(self.text)
             self.bottom(force=False)
 
-    def finish(self, text, ok=True):
+    def finish(self, text, ok=True, *, turn=None):
         self.tick.stop()
         if not self.streaming:
             return
         self.streaming[1] = text
         self.streaming[0].show_text(text, markdown=ok)
+        if turn:
+            self.sources(turn)
         self.streaming = None
         self.bottom(force=False)
 

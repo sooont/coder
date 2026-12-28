@@ -351,7 +351,8 @@ def test_remote_automatic_names_only_and_cancel(window, qtbot, monkeypatch):
     monkeypatch.setattr(p, "tree", lambda: Page((Entry("run.py", False), Entry("output.log", False))))
     captured = []
 
-    def ask(project, profile, q, c, turns, mode, emit, cancel):
+    def ask(project, profile, q, c, turns, mode, emit, cancel, **options):
+        assert not c.repository
         captured.append(c.content)
         cancel.wait(1)
         return Turn(q, "stale", "")
@@ -422,3 +423,86 @@ def test_guard_prompt_does_not_send_or_consume_input(window):
     assert window.input.raw() == "上层接口已依赖这个函数名"
     assert not window.explorer.guards
     assert window.notice_bar.isVisible()
+
+
+def test_repo_mode_offline_counts_and_same_composer(window, qtbot, monkeypatch):
+    from coder import model, repository
+
+    monkeypatch.setattr(model, "complete", lambda *a, **k: pytest.fail("unexpected model call"))
+    assert window.hero.isVisible() and not window.explorer.isVisible()
+    assert not window.context().repository
+    window.use_repo()
+    editor = window.input
+    assert window.access_btn.text() == "仓库只读"
+    window.fill("多少是c多少是python")
+    window.submit()
+    qtbot.waitUntil(lambda: bool(window.turns))
+    assert "（.c） 0 个" in window.turns[0].answer
+    assert "其中测试" not in window.turns[0].answer
+    assert not window.hero.isVisible() and window.input is editor
+    assert window.transcript.isVisible()
+    window.new_chat()
+    assert window.hero.isVisible() and window.input is editor
+    assert repository.enabled(window.project, window.profile)
+    window.exclude()
+    assert not repository.enabled(window.project, window.profile)
+    assert window.access_btn.text() == "仅对话"
+
+
+def test_agent_reads_active_selection_and_restores_source_link(window, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QPushButton
+
+    from coder import model
+
+    prompts = []
+
+    def complete(p, messages, mode, on_chunk=None, cancel=None, **options):
+        if not on_chunk:
+            return '{"action":"finish","target":"","line":1}'
+        prompts.append(messages[-1]["content"])
+        on_chunk("均值")
+        return "均值"
+
+    monkeypatch.setattr(model, "complete", complete)
+    window.use_repo()
+    window.fill("打开 src/calc.py:2")
+    window.submit()
+    qtbot.waitUntil(lambda: window.explorer.source is not None)
+    assert window.explorer.isVisible()
+    window.fill("这个文件在算什么？")
+    window.submit()
+    qtbot.waitUntil(lambda: bool(window.turns))
+    assert "sum(values)" in prompts[0]
+    assert window.turns[0].refs == ("src/calc.py:1-5",)
+    session = window.session
+    window.new_chat()
+    window.load_session(session)
+    window.explorer.close_preview()
+    qtbot.waitUntil(
+        lambda: any(b.isVisible() for b in window.transcript.findChildren(QPushButton, "evidence"))
+    )
+    button = next(b for b in window.transcript.findChildren(QPushButton, "evidence") if b.isVisible())
+    button.click()
+    qtbot.waitUntil(lambda: window.explorer.source is not None)
+    assert window.explorer.source.rel == "src/calc.py"
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "为什么聊天框的补齐没有生效？",
+        "按 Ctrl+Enter 是怎么触发 complete_input 的？用三句话说清聊天框到补齐函数的调用链。",
+        "帮我找到自动补齐走的那条路径",
+    ],
+)
+def test_repo_question_does_not_treat_natural_text_as_code(window, qtbot, monkeypatch, question):
+    def ask(project, profile, q, context, turns, mode, emit, cancel, **options):
+        assert context.repository
+        return Turn(q, "ok", "仓库只读")
+
+    monkeypatch.setattr(chat, "ask", ask)
+    window.use_repo()
+    window.fill(question)
+    window.submit()
+    qtbot.waitUntil(lambda: bool(window.turns), timeout=2000)
+    assert not window.draft.active

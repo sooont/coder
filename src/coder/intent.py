@@ -98,7 +98,11 @@ def source_question(text: str) -> str:
         return ""
     return (
         "location"
-        if re.search(r"哪|位置|路径|哪里|where\b|location", text, re.IGNORECASE)
+        if re.search(
+            r"(?:源码|源代码|代码|仓库|项目|本体|目录|路径)\s*(?:(?:存放|存|放|保存|存储|位于|位|是)?在?|的?)\s*(?:哪(?:里|儿|个目录|个文件夹)?|位置|路径)(?:[?？。！!啊呢嘛呀\s]*)$|(?:where\b.*(?:source|repo|project)(?:\s+code)?\s*\??$)|\blocation\b",
+            text,
+            re.IGNORECASE,
+        )
         else "project"
     )
 

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "coder-workbench"
-version = "0.7.2"
+version = "0.8.0"
 description = "Native Python coding workbench for evidence-based review and human-authored edits"
 requires-python = ">=3.11"
 readme = "docs/python.md"

@@ -21,16 +21,24 @@ CODE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 PSEUDO = re.compile(
-    r"伪代码|补齐|补全|续写|接着写|帮我补|完善这(?:几|一)?行|把.*写成(?:代码|python)|"
-    r"补个实现|^(?:打印|输出|遍历|如果.+(?:就|则|返回)|循环|对每个|当.+时返回)|"
-    r"\b(?:complete|finish|fill in|pseudocode)\b",
+    r"^\s*(?:请|麻烦|可否|帮我|给我|你来)*\s*"
+    r"(?:伪代码[：:\s]|补齐|补全|续写|接着写|完善这(?:几|一)?行|把.*写成(?:代码|python)|"
+    r"打印|输出|遍历|如果.+(?:就|则|返回)|循环|对每个|当.+时返回|"
+    r"(?:complete|finish|fill in|pseudocode)\b)",
     re.IGNORECASE,
 )
 
 
 def likely_fragment(text: str) -> bool:
     """Only a convenience. Ctrl+Enter works on any text, regardless of this heuristic."""
-    return bool(CODE.search(text) or PSEUDO.search(text))
+    if re.search(
+        r"为什么|怎么|如何|在哪|哪里|哪些|做什么|是啥|是什么|[?？]\s*$|"
+        r"\b(?:why|where|how (?:does|do|is)|what does)\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return False
+    return bool(CODE.match(text) or PSEUDO.match(text))
 
 
 def local_hint(text: str, line=1) -> Proposal | None:

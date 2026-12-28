@@ -10,7 +10,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from . import __version__, chat
+from . import __version__, chat, repository
 from .config import CoderError, require, save_settings, settings, source_root
 from .editing import Selection
 from .history import History
@@ -63,6 +63,9 @@ def parser():
     ls.add_argument("path", nargs="?", default="")
     find = cmd("find", "在当前项目按相对路径查找文件")
     find.add_argument("query")
+    stats = cmd("stats", "本机递归统计源码和脚本，无需模型", remote=False)
+    stats.add_argument("--lines", action="store_true", help="统计物理行数，含空行和注释")
+    stats.add_argument("--no-tests", action="store_true", help="排除按名称识别的测试文件")
     focus = cmd("focus", "筛选 0.1% 和 1% 阅读范围", remote=False)
     focus.add_argument("--profile", type=Path, help="JSON 或 CSV 行采样")
     focus.add_argument("--stored", action="store_true", help="读取旧版实测报告并校验入选文件")
@@ -76,6 +79,9 @@ def parser():
         p.add_argument("--session", default="")
         group = p.add_mutually_exclusive_group()
         group.add_argument("--ref", help="明确引用 path:first-last")
+        group.add_argument(
+            "--repo", action="store_true", help="允许检索本机仓库，向当前模型发送相关源码片段"
+        )
         group.add_argument("--outline", action="store_true", help="仅附项目名和过滤后的根目录")
         group.add_argument("--plain", action="store_true", help="只发送问题和本会话历史")
     write = cmd("write", "在桌面编辑指定选区")
@@ -115,10 +121,12 @@ def _context(args, project, profile, question):
     if args.ref:
         sel = selection(project, args.ref)
         return chat.reference(sel.source, sel.first, sel.last)
-    if args.plain:
+    if args.plain or chat.no_read(question):
         return chat.Context()
     if args.outline:
         return chat.outline(project, project.tree())
+    if getattr(args, "repo", False) or repository.enabled(project, profile):
+        return chat.repo_context(project)
     if not chat.automatic(project, profile):
         return chat.Context()
     if isinstance(project, Local) and profile.trusted_local:
@@ -193,6 +201,7 @@ def _discussion(args, project, profile, history):
                 turns,
                 args.mode,
                 on_chunk=lambda s: print(s, end="", flush=True),
+                progress=lambda s: print(s, file=sys.stderr),
             )
             print()
             session = history.add(project.origin, profile.binding, session, turn)
@@ -296,6 +305,10 @@ def run(args):
         return
     if cmd == "find":
         print("\n".join(project.find(args.query)))
+        return
+    if cmd == "stats":
+        report = repository.Inventory.collect(project)
+        print(report.report(project, lines=args.lines, tests=False if args.no_tests else None))
         return
     if cmd == "focus":
         return _focus(project, args)

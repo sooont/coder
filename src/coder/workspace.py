@@ -187,7 +187,7 @@ class Local(Project):
         except (OSError, UnicodeError):
             raise CoderError("无法读取该文件，请确认它是 UTF-8 文本。") from None
 
-    def _entries(self, rel: str):
+    def entries(self, rel: str):
         path = self.path(rel, folder=True)
         try:
             with os.scandir(path) as entries:
@@ -210,7 +210,7 @@ class Local(Project):
 
     def tree(self, rel="", pin="") -> Page:
         items = sorted(
-            self._entries(relative(rel, folder=True)), key=lambda e: (not e.folder, e.name.casefold())
+            self.entries(relative(rel, folder=True)), key=lambda e: (not e.folder, e.name.casefold())
         )
         page = items[:1500]
         if pin and len(page) < len(items):
@@ -224,7 +224,7 @@ class Local(Project):
         while todo:
             folder = todo.popleft()
             try:
-                for entry in self._entries(folder):
+                for entry in self.entries(folder):
                     if entry.folder:
                         if entry.name not in skip and entry.rel.count("/") < 31:
                             todo.append(entry.rel)

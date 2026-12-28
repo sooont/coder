@@ -20,8 +20,10 @@ from PySide6.QtWidgets import (
 
 from ..config import asset
 
-MINT, TEXT, SUBTLE = "#79e7c1", "#e7edf3", "#95a4b6"
+MINT, TEXT, SUBTLE = "#80e5c9", "#ebebec", "#b7b7bc"
 STROKES = {
+    "compose": "M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8 M10 14l1-4 8-8 3 3-8 8-4 1z",
+    "command": "M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V9",
     "folder": "M3 6V4h7l2 3h9v12H3z M3 10h18",
     "file": "M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h5",
     "ask": "M4 5h16v12H9l-5 4z M8 9h8 M8 13h5",
@@ -52,50 +54,52 @@ STROKES = {
 }
 
 CSS = """
-QWidget { color: #e7edf3; font-size: 14px; }
-QMainWindow, QDialog, QMessageBox, QWidget#window { background: #171a1f; }
-QWidget#sidebar, QWidget#explorer { background: #111419; }
-QWidget#bar { background:#171a1f; border-bottom:1px solid #282e36; }
+QWidget { color: #ebebec; font-size: 14px; }
+QMainWindow, QDialog, QMessageBox, QWidget#window, QWidget#bar { background: #202022; }
+QWidget#sidebar, QWidget#explorer { background: #18181a; }
+QFrame#bubble { background:#303033; border-radius:16px; }
 QFrame#panel { background: #1c2128; border: 1px solid #303944; border-radius: 10px; }
-QFrame#composer { background: #1e232b; border: 1px solid #465362; border-radius: 16px; }
-QFrame#composer[active="true"] { border-color:#568f80; }
+QFrame#composer { background: #2b2b2e; border: 1px solid #414145; border-radius: 20px; }
+QFrame#composer[active="true"] { border-color:#59595e; }
 QFrame#hint { background:#192d2b; border:1px solid #2b554b; border-radius:9px; }
-QFrame#line { background:#2a3039; max-height:1px; min-height:1px; }
+QFrame#line { background:#303033; max-height:1px; min-height:1px; }
 QLabel { background: transparent; }
-QLabel#small { font-size:12px; color:#98a7b9; }
-QLabel#muted { color:#a7b4c3; font-size:13px; }
-QLabel#section { color:#9caabb; font-size:13px; font-weight:600; }
-QLabel#title { font-weight:600; font-size:16px; }
-QLabel#brand { font-size:23px; font-weight:700; }
-QLabel#hero { font-size:27px; font-weight:600; }
+QLabel#small { font-size:12px; color:#a3a3ab; }
+QLabel#muted { color:#b3b3b9; font-size:13px; }
+QLabel#section { color:#99999f; font-size:12px; padding-left:9px; }
+QLabel#title { font-weight:600; font-size:14px; }
+QLabel#brand { font-size:18px; font-weight:600; }
+QLabel#author { font-size:14px; font-weight:600; }
+QLabel#hero { font-size:27px; font-weight:600; color:#f5f5f6; }
 QLabel#mint { color:#79e7c1; font-weight:600; }
 QLabel#status { color:#79e7c1; font-size:12px; }
 QLabel#warning { color:#eac38b; font-size:13px; }
 QLabel#codeTitle { font-size:13px; color:#c4d9ee; font-weight:600; }
 QLabel#key { background:#2a313b; color:#b9cedf; padding:4px 7px; border-radius:5px; font-size:12px; }
-QPushButton { border:none; background:transparent; color:#cbd5e1; padding:7px 10px; border-radius:7px; }
-QPushButton:hover { background:#272f39; color:white; }
-QPushButton:pressed { background:#334151; }
+QPushButton { border:none; background:transparent; color:#d7d7da; padding:7px 10px; border-radius:8px; }
+QPushButton:hover { background:#333336; color:white; }
+QPushButton:pressed { background:#3b3b3f; }
 QPushButton:disabled { color:#647181; }
 QPushButton#outline { border:1px solid #34404d; background:#20262e; }
 QPushButton#outline:hover { border-color:#598376; background:#242e36; }
-QPushButton#nav { text-align:left; padding:10px 12px; }
-QPushButton#project { text-align:left; border:1px solid #2b3540; background:#1c222a; padding:10px 11px; }
-QPushButton#project:hover { background:#242e37; }
-QPushButton#new { background:#193930; border:1px solid #235344; color:#81efd0; text-align:left;
-                  font-weight:600; padding:10px 12px; }
-QPushButton#new:hover, QPushButton#chip:hover { background:#245044; }
-QPushButton#chip { color:#83e8c9; background:#1c3b34; padding:5px 10px; font-size:13px; }
+QPushButton#nav, QPushButton#project, QPushButton#new { text-align:left; padding:8px 9px; }
+QPushButton#project { background:#272729; color:#efeff1; }
+QPushButton#project:hover { background:#323234; }
+QPushButton#new { color:#f4f4f4; font-weight:600; }
+QPushButton#chip { color:#99e8cf; background:#263e38; padding:6px 10px; font-size:13px; }
+QPushButton#chip:hover { background:#2c4842; }
+QPushButton#crumb { font-size:13px; color:#bdbdc3; padding:5px; }
+QPushButton#quick { font-size:13px; border:1px solid #3e3e42; color:#d1d1d6; padding:8px 13px; border-radius:16px; }
+QPushButton#access, QPushButton#evidence { font-size:12px; color:#b9b9c0; padding:4px 7px; }
+QPushButton#evidence { background:#2a2a2d; }
+QPushButton#evidence:hover { background:#38383c; }
 QPushButton#primary { background:#7ae7c3; color:#0e2721; font-weight:600; padding:8px 14px; }
 QPushButton#primary:hover { background:#a1f3d8; }
 QPushButton#primary:disabled { background:#2d4641; color:#789c92; }
-QPushButton#send { background:#7ae7c3; border-radius:11px; padding:3px; }
-QPushButton#send:hover { background:#9ef0d5; }
+QPushButton#send { background:#f3f3f4; border-radius:17px; padding:3px; }
+QPushButton#send:hover { background:#d7d7db; }
 QPushButton#icon { padding:5px; }
 QPushButton#link { color:#7ee5c3; padding:5px 6px; font-size:13px; }
-QPushButton#actionCard { text-align:left; background:#1c222a; border:1px solid #303742; border-radius:11px;
-                         padding:12px 15px; color:#dce6f3; }
-QPushButton#actionCard:hover { background:#232c34; border-color:#456859; }
 QLineEdit, QComboBox, QSpinBox { border:1px solid #333e49; border-radius:7px; padding:7px 9px;
                                 background:#191f26; selection-background-color:#305c58; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color:#558e80; }
@@ -107,13 +111,13 @@ QPlainTextEdit#composerText { background:transparent; color:#f2f6fa; font-size:1
 QPlainTextEdit#code { background:#12161b; color:#d8e2ed; border:0; }
 QTreeView, QListWidget { border:0; background:transparent; outline:0; }
 QTreeView::item, QListWidget::item { padding:5px 4px; border-radius:5px; }
-QTreeView::item:hover, QListWidget::item:hover { background:#1c242d; }
-QTreeView::item:selected, QListWidget::item:selected { background:#26363b; color:#b3f8df; }
+QTreeView::item:hover, QListWidget::item:hover { background:#272729; }
+QTreeView::item:selected, QListWidget::item:selected { background:#333336; color:#f2f2f2; }
 QTabWidget::pane { border:0; border-top:1px solid #2b333e; top:-1px; }
 QTabBar::tab { background:transparent; color:#91a1b3; padding:14px 10px; margin:0px 2px; border-bottom:2px solid transparent; }
 QTabBar::tab:selected { color:#7fe7c4; border-bottom:2px solid #78e3bc; }
 QTabBar::tab:hover { color:#d0fbec; }
-QSplitter::handle { background:#2a313b; }
+QSplitter::handle { background:#313134; }
 QSplitter::handle:hover { background:#4a7b6e; }
 QToolTip, QMenu { background:#242c37; border:1px solid #415062; color:#ecf2fa; padding:6px; }
 QMenu::item { padding:8px 19px; }
@@ -147,13 +151,13 @@ def setup(app: QApplication):
     palette = app.palette()
     role = palette.ColorRole
     for key, value in [
-        (role.Window, "#171a1f"),
-        (role.Base, "#1c222a"),
+        (role.Window, "#202022"),
+        (role.Base, "#262628"),
         (role.Button, "#252d36"),
         (role.ButtonText, TEXT),
         (role.Text, TEXT),
         (role.WindowText, TEXT),
-        (role.PlaceholderText, "#8494a6"),
+        (role.PlaceholderText, "#a1a1a9"),
         (role.Highlight, "#375b72"),
         (role.Link, MINT),
     ]:
@@ -214,6 +218,24 @@ def label(text="", style="", wrap=False):
     w.setWordWrap(wrap)
     w.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
     return w
+
+
+class ElidedLabel(QLabel):
+    def __init__(self, text="", style=""):
+        super().__init__()
+        self.setObjectName(style)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setText(text)
+
+    def setText(self, text):
+        self.full = text
+        self.setToolTip(text)
+        super().setText(self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, self.width()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setText(self.full)
 
 
 def pane(*, horizontal=False, style="", pad=0, gap=8, frame=False):

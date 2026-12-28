@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer
@@ -19,7 +20,7 @@ from PySide6.QtWidgets import (
     QSplitter,
 )
 
-from .. import __version__, chat
+from .. import __version__, chat, repository
 from ..completion import likely_fragment
 from ..config import CoderError, save_settings, settings, source_root
 from ..guards import protect, release
@@ -33,15 +34,16 @@ from .draft import DraftController, shortcut
 from .editor import Composer
 from .explorer import DATA, Explorer
 from .jobs import Jobs
-from .style import MINT, button, clip, icon, label, line, mark, pane, row
+from .style import MINT, ElidedLabel, button, clip, icon, label, line, mark, pane, row
 from .transcript import PROMPTS, Transcript
 
 
 class Window(QMainWindow):
     def __init__(self, project, *, history=None, session=""):
         super().__init__()
-        self.resize(1370, 865)
-        self.setMinimumSize(970, 630)
+        screen = QApplication.primaryScreen().availableGeometry()
+        self.setMinimumSize(885, 570)
+        self.resize(min(1370, screen.width() - 50), min(865, screen.height() - 64))
         self.jobs = Jobs(self)
         self.history = history or History()
         self.project = self.last_local = None
@@ -53,8 +55,11 @@ class Window(QMainWindow):
         self.local_details = None
         self.when_ready = ""
         self.include = False
+        self.repo = False
+        self.outline_only = False
         self.available = []
         self.settings_form = None
+        self.auto_folded = False
         self.path_source = source_root()
         self.build()
         self.shortcuts()
@@ -75,37 +80,44 @@ class Window(QMainWindow):
         self.split.setHandleWidth(1)
         self.split.setChildrenCollapsible(False)
         self.setCentralWidget(self.split)
-        self.sidebar, self.side = pane(style="sidebar", pad=(14, 15, 14, 13), gap=10)
-        self.sidebar.setMinimumWidth(188)
+        self.sidebar, self.side = pane(style="sidebar", pad=(12, 13, 12, 14), gap=6)
+        self.sidebar.setMinimumWidth(202)
         self.sidebar.setMaximumWidth(310)
         self.split.addWidget(self.sidebar)
         row(
             self.side,
-            mark("brand", 28),
+            mark("brand", 23),
             label("Coder", "brand"),
             None,
             button("", self.toggle_side, "leftpane", hint="收起会话栏    Ctrl+B"),
         )
-        self.side.addSpacing(6)
+        self.side.addSpacing(9)
+        self.new_btn = button("新对话", self.new_chat, "compose", "new", "新对话    Ctrl+N")
+        row(
+            self.side,
+            (self.new_btn, 1),
+            button("", self.commands, "command", hint="命令菜单    Ctrl+K"),
+        )
+        self.side.addWidget(button("搜索对话", self.toggle_history_filter, "find", "nav"))
+        self.side.addSpacing(14)
+        row(
+            self.side,
+            label("项目", "section"),
+            None,
+            button("", self.choose_local, "add", hint="打开本机项目   Ctrl+O"),
+        )
         self.project_btn = button(
             "选择项目", self.project_menu, "folder", "project", "切换项目    Ctrl+O"
         )
         self.project_btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.side.addWidget(self.project_btn)
-        self.new_btn = button("新建会话       Ctrl+N", self.new_chat, "add", "new", color=MINT)
-        self.side.addWidget(self.new_btn)
-        self.side.addSpacing(13)
         self.filter = QLineEdit()
         self.filter.setPlaceholderText("搜索历史问题")
         self.filter.setClearButtonEnabled(True)
         self.filter.textChanged.connect(self.refresh_history)
         self.filter.hide()
-        row(
-            self.side,
-            label("最近会话", "section"),
-            None,
-            button("", self.toggle_history_filter, "find", hint="搜索历史问题"),
-        )
+        self.side.addSpacing(9)
+        self.side.addWidget(label("最近对话", "section"))
         self.side.addWidget(self.filter)
         self.sessions = QListWidget()
         self.sessions.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -113,8 +125,7 @@ class Window(QMainWindow):
         self.sessions.itemClicked.connect(self.open_session)
         self.sessions.itemActivated.connect(self.open_session)
         self.side.addWidget(self.sessions, 1)
-        self.side.addWidget(line())
-        self.side.addWidget(button("打开 Coder 源码", self.open_source, "code", "nav"))
+        self.side.addWidget(button("Coder 源码", self.open_source, "code", "nav"))
         self.side.addWidget(button("模型设置", self.configure_dialog, "settings", "nav"))
         self.side.addWidget(line())
         modelbox, ml = pane(horizontal=True, gap=10, pad=(3, 3, 0, 3))
@@ -130,23 +141,28 @@ class Window(QMainWindow):
         self.side.addWidget(modelbox)
 
         self.center, self.main = pane(style="window", gap=0)
-        self.center.setMinimumWidth(447)
+        self.center.setMinimumWidth(425)
         self.split.addWidget(self.center)
         bar, top = pane(horizontal=True, style="bar", pad=(18, 9, 18, 9))
-        bar.setFixedHeight(56)
+        bar.setFixedHeight(54)
         self.restore_side = button("", self.toggle_side, "leftpane", hint="展开会话栏    Ctrl+B")
         self.restore_side.hide()
         top.addWidget(self.restore_side)
-        self.crumb = label("", "muted")
+        self.crumb = button("项目", self.project_menu, "folder", "crumb", "切换项目")
+        self.crumb.setMaximumWidth(190)
         top.addWidget(self.crumb)
         top.addWidget(label(" / ", "small"))
-        self.heading = label("新会话", "title")
+        self.heading = ElidedLabel("新对话", "title")
         self.heading.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.heading, 1)
+        top.addWidget(button("", self.find, "find", hint="查找文件    Ctrl+P"))
+        top.addWidget(button("", self.changes, "git", hint="查看改动"))
+        top.addWidget(button("", self.focus, "pulse", hint="分析热点"))
         top.addWidget(button("", self.toggle_right, "rightpane", hint="切换项目面板    Ctrl+Alt+B"))
         self.main.addWidget(bar)
         self.transcript = Transcript()
-        self.transcript.prompt.connect(self.prompt)
+        self.transcript.occupied.connect(self.stage)
+        self.transcript.reference.connect(self.reveal_ref)
         self.main.addWidget(self.transcript, 1)
         self.composer_ui()
         self.explorer = Explorer()
@@ -170,16 +186,30 @@ class Window(QMainWindow):
         self.split.setStretchFactor(0, 0)
         self.split.setStretchFactor(1, 1)
         self.split.setStretchFactor(2, 0)
+        self.explorer.hide()
 
     def composer_ui(self):
-        footer, body = pane(pad=(22, 6, 22, 13), gap=8)
-        self.main.addWidget(footer)
+        self.before, _ = pane()
+        self.main.addWidget(self.before, 9)
+        rail, across = pane(horizontal=True, gap=0)
+        self.main.addWidget(rail)
+        self.after, _ = pane()
+        self.main.addWidget(self.after, 12)
+        across.addStretch(1)
+        footer, body = pane(pad=(22, 6, 22, 15), gap=8)
+        footer.setMaximumWidth(820)
+        across.addWidget(footer, 100)
+        across.addStretch(1)
+        self.hero, welcome = pane(gap=9, pad=(0, 0, 0, 16))
+        welcome.addWidget(mark("brand", 38), alignment=Qt.AlignmentFlag.AlignHCenter)
+        welcome.addWidget(label("今天想改点什么？", "hero"), alignment=Qt.AlignmentFlag.AlignHCenter)
+        body.addWidget(self.hero)
         self.notice_bar, self.notices = pane(pad=(6, 2, 6, 2), gap=5)
         body.addWidget(self.notice_bar)
         self.notice_bar.hide()
         self.notice_timeout = QTimer(self, singleShot=True, interval=8500)
         self.notice_timeout.timeout.connect(self.notice_bar.hide)
-        self.compose, inner = pane(style="composer", pad=(12, 9, 12, 10), gap=6, frame=True)
+        self.compose, inner = pane(style="composer", pad=(12, 10, 12, 10), gap=4, frame=True)
         body.addWidget(self.compose)
         self.context_btn = button(
             "", self.view_context, "link", "chip", "预览本轮携带的资料", color=MINT
@@ -200,20 +230,20 @@ class Window(QMainWindow):
         self.input.textChanged.connect(self.input_changed)
         self.draft = DraftController(self, inner)
         inner.insertWidget(inner.count() - 1, self.input)
-        self.attach_btn = button("", self.context_menu, "link", hint="引用选区或项目目录")
+        self.attach_btn = button("", self.context_menu, "add", hint="引用选区或更改读取范围")
         self.author_btn = button("我来写", self.start_write, "pencil", hint="选区草稿    Ctrl+E")
         self.author_active = icon("pencil", MINT)
         self.author_inactive = icon("pencil")
         self.mode_btn = button("标准", self.choose_mode, "settings", hint="切换当前模型的推理档位")
-        self.send_btn = button("", self.send_or_stop, "send", "send", "发送    Enter", color="#103c30")
-        self.send_btn.setFixedSize(36, 36)
+        self.send_btn = button("", self.send_or_stop, "send", "send", "发送    Enter", color="#161616")
+        self.send_btn.setFixedSize(34, 34)
         self.send_btn.setIconSize(QSize(21, 21))
         self.discuss_btn = button("讨论", self.discuss_mode, "ask", "chip", color=MINT)
         row(
             inner,
+            self.attach_btn,
             self.discuss_btn,
             self.author_btn,
-            self.attach_btn,
             None,
             self.mode_btn,
             self.send_btn,
@@ -222,7 +252,23 @@ class Window(QMainWindow):
         self.scope_label = label("", "small")
         self.scope_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.keys = label("Enter 发送    Ctrl+Enter 补齐", "small")
-        row(body, (self.scope_label, 1), self.keys)
+        self.access_btn = button("仅对话", self.context_menu, "lock", "access", "选择可读取的资料")
+        row(body, self.access_btn, (self.scope_label, 1), self.keys)
+        self.prompts, actions = pane(horizontal=True, gap=8, pad=(0, 12, 0, 0))
+        actions.addStretch()
+        for i, (name, title, desc, _) in enumerate(PROMPTS):
+            b = button(title, lambda n=i: self.prompt(n), name, "quick", desc)
+            actions.addWidget(b)
+        actions.addStretch()
+        body.addWidget(self.prompts)
+
+    def stage(self, occupied=None):
+        if occupied is None:
+            occupied = bool(self.transcript.messages)
+        welcome = not occupied and not self.draft.active
+        self.transcript.setVisible(not welcome)
+        for item in (self.before, self.after, self.hero, self.prompts):
+            item.setVisible(welcome)
 
     def shortcuts(self):
         for keys, action in (
@@ -240,6 +286,7 @@ class Window(QMainWindow):
             shortcut(self, keys, action)
 
     def set_discuss(self, on):
+        self.stage()
         self.keys.setText("Enter 发送    Ctrl+Enter 补齐" if on else "Enter 换行    Ctrl+Enter 补齐")
         self.discuss_btn.setObjectName("chip" if on else "")
         for btn in (self.discuss_btn, self.author_btn):
@@ -260,12 +307,36 @@ class Window(QMainWindow):
         self.compose.style().polish(self.compose)
 
     def toggle_side(self):
+        self.auto_folded = False
         hide = not self.sidebar.isHidden()
+        if not hide and self.width() < 1080 and not self.explorer.isHidden():
+            self.explorer.hide()
         self.sidebar.setHidden(hide)
         self.restore_side.setVisible(hide)
 
     def toggle_right(self):
         self.explorer.setVisible(self.explorer.isHidden())
+        self.fit_panes()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "explorer"):
+            self.fit_panes()
+
+    def fit_panes(self):
+        narrow = self.width() < 1080 and not self.explorer.isHidden()
+        if narrow and not self.sidebar.isHidden():
+            self.auto_folded = True
+            self.sidebar.hide()
+            self.restore_side.show()
+        elif not narrow and self.auto_folded:
+            self.auto_folded = False
+            self.sidebar.show()
+            self.restore_side.hide()
+
+    def changes(self):
+        self.explorer.show()
+        self.explorer.tabs.setCurrentIndex(1)
 
     def toggle_history_filter(self):
         self.filter.setVisible(self.filter.isHidden())
@@ -329,6 +400,7 @@ class Window(QMainWindow):
         if self.busy or self.draft.dirty:
             self.notice("请先结束本次生成或保留草稿后切换连接。")
             return
+        self.was_hidden = self.explorer.isHidden()
         self.explorer.show()
         self.settings_form = ModelForm(self.profile)
         self.explorer.layout().insertWidget(0, self.settings_form)
@@ -339,6 +411,7 @@ class Window(QMainWindow):
         self.settings_form.hide()
         self.settings_form.deleteLater()
         self.settings_form = None
+        self.explorer.setHidden(self.was_hidden)
         if saved:
             text = self.input.raw()
             self.configure()
@@ -376,7 +449,9 @@ class Window(QMainWindow):
         self.overview = self.ref = None
         self.local_details = None
         self.when_ready = ""
-        self.include = chat.automatic(project, self.profile)
+        self.repo = repository.enabled(project, self.profile)
+        self.outline_only = False
+        self.include = self.repo or chat.automatic(project, self.profile)
         if isinstance(project, Local):
             self.last_local = project
             try:
@@ -393,6 +468,8 @@ class Window(QMainWindow):
         self.author_btn.setEnabled(True)
         self.author_btn.setToolTip("本地草稿，远程不可写" if project.remote else "选区草稿    Ctrl+E")
         self.explorer.set_project(project)
+        if project.remote:
+            self.explorer.show()
         self.refresh_history()
         self.load_session(session)
         self.fill(question)
@@ -481,6 +558,9 @@ class Window(QMainWindow):
             self.explorer.reveal(hint.path, hint.first, hint.last)
 
     def on_open(self, src):
+        if src:
+            self.explorer.show()
+            self.fit_panes()
         if src and self.width() > 1090 and self.explorer.width() < 460:
             left = self.sidebar.width() if not self.sidebar.isHidden() else 0
             desired = min(int(self.width() * 0.41), self.width() - left - 465)
@@ -512,11 +592,28 @@ class Window(QMainWindow):
         if not self.project or not self.profile:
             return
         for thread in self.history.sessions(self.project.origin, self.binding, self.filter.text()):
-            item = QListWidgetItem(icon("ask"), thread.title)
+            item = QListWidgetItem()
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, thread.title)
             item.setData(DATA, thread.id)
             item.setToolTip(thread.title)
-            item.setSizeHint(QSize(120, 39))
+            item.setSizeHint(QSize(120, 36))
             self.sessions.addItem(item)
+            ago = max(0, int(time.time() - thread.updated) // 60)
+            stamp = (
+                "刚刚"
+                if ago == 0
+                else f"{ago}分"
+                if ago < 60
+                else f"{ago // 60}时"
+                if ago < 1440
+                else f"{ago // 1440}天"
+            )
+            widget, contents = pane(horizontal=True, gap=4, pad=(9, 0, 8, 0))
+            widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            title = ElidedLabel(thread.title)
+            contents.addWidget(title, 1)
+            contents.addWidget(label(stamp, "small"))
+            self.sessions.setItemWidget(item, widget)
             if thread.id == self.session:
                 self.sessions.setCurrentItem(item)
 
@@ -538,7 +635,7 @@ class Window(QMainWindow):
             return
         self.session, self.turns = session, turns
         self.ref = None
-        self.heading.setText(clip(turns[0].question.replace("\n", " "), 38) if turns else "新会话")
+        self.heading.setText(clip(turns[0].question.replace("\n", " "), 38) if turns else "新对话")
         self.transcript.clear(self.project, turns)
         self.show_context()
         self.refresh_history()
@@ -582,7 +679,7 @@ class Window(QMainWindow):
 
     def prompt(self, index):
         if index == 0:
-            self.fill(PROMPTS[index][4])
+            self.fill(PROMPTS[index][3])
         elif index == 1:
             self.focus()
         else:
@@ -661,33 +758,75 @@ class Window(QMainWindow):
         if self.draft.selection:
             self.draft.toggle_question()
             return
-        self.menu(
-            self.attach_btn,
-            [
-                ("引用右侧选区", self.explorer.attach),
-                ("附上目录摘要", self.use_outline),
-                ("移除资料", self.exclude),
-            ],
-        )
+        items = []
+        if isinstance(self.project, Local) and self.profile:
+            items.append((f"按需检索仓库，发送片段给 {self.profile.model}", self.use_repo))
+        if self.context().content:
+            items.append(("预览本轮资料", self.view_context))
+        items += [
+            ("仅附目录摘要", self.use_outline),
+            ("不附项目资料", self.exclude),
+            ("", None),
+            ("引用右侧选区", self.explorer.attach),
+        ]
+        self.menu(self.attach_btn if self.access_btn.isHidden() else self.access_btn, items)
+
+    def set_repo(self, on):
+        if self.busy:
+            self.notice("请先停止本轮检索，再切换资料范围。")
+            return False
+        if self.repo != on:
+            try:
+                repository.authorize(self.project, self.profile, on)
+            except (OSError, CoderError):
+                self.notice("无法保存仓库读取设置，当前范围未改变。")
+                return False
+            self.repo = on
+        return True
+
+    def use_repo(self):
+        if self.set_repo(True):
+            self.ref = None
+            self.include = True
+            self.show_context()
 
     def use_outline(self):
+        if not self.set_repo(False):
+            return
         self.ref = None
         self.include = True
+        self.outline_only = True
         self.show_context()
 
     def exclude(self):
         if self.ref:
             self.ref = None
+            if self.repo:
+                self.show_context()
+                return
+        if not self.set_repo(False):
+            return
         self.include = False
         self.show_context()
 
     def context(self):
         if self.ref:
             return self.ref
+        if chat.no_read(self.input.toPlainText()):
+            return chat.Context()
+        if self.include and self.repo:
+            src = self.explorer.source
+            focus = (
+                (src.rel, self.explorer.code.selected()[0])
+                if src and not self.explorer.isHidden()
+                else None
+            )
+            return chat.repo_context(self.project, focus)
         if self.include and self.overview:
             if (
                 isinstance(self.project, Local)
                 and self.profile
+                and not self.outline_only
                 and self.profile.trusted_local
                 and chat.OVERVIEW.search(self.input.toPlainText())
                 and self.explorer.page
@@ -713,14 +852,27 @@ class Window(QMainWindow):
         if not self.project:
             return
         c = chat.Context() if self.draft.selection else self.context()
-        self.context_row.setVisible(bool(c.label))
+        self.context_row.setVisible(bool(self.ref and c.label))
+        self.access_btn.setVisible(not self.draft.active)
+        self.access_btn.setText(
+            "仓库只读"
+            if c.repository
+            else "引用选区"
+            if self.ref
+            else "目录摘要"
+            if c.label
+            else "仅对话"
+        )
+        self.access_btn.setToolTip(c.label + "  ·  点击更改可读取的资料")
         self.context_btn.setText(clip(c.label, 37))
         self.context_btn.setToolTip("点击预览 · " + c.label)
         if self.draft.active:
             self.scope_label.setText("只改聊天框  ·  Ctrl+Z 撤销")
             return
-        mode = "远程只读" if self.project.remote else "讨论只读"
-        if self.profile:
+        mode = "远程只读" if self.project.remote else self.project.label
+        if self.busy:
+            return
+        if self.profile and not c.repository and c.label:
             amount = chat.estimate(self.input.toPlainText() + c.content)
             mode += f"    本轮资料及问题约 {amount:,} / {self.profile.input_limit:,}"
         self.scope_label.setText(mode)
@@ -787,7 +939,17 @@ class Window(QMainWindow):
                 )
                 return
             hint = file_hint(text)
-            if hint and not re_negated(text):
+            if (
+                hint
+                and self.repo
+                and not OPEN.match(text)
+                and not chat.no_read(text)
+                and repository.readable(hint.path)
+            ):
+                self.explorer.show()
+                self.fit_panes()
+                self.explorer.reveal(hint.path, hint.first, hint.last)
+            if hint and not chat.no_read(text) and (OPEN.match(text) or not self.repo):
                 self.explorer.show()
                 self.explorer.reveal(
                     hint.path,
@@ -806,7 +968,7 @@ class Window(QMainWindow):
         if not literal and likely_fragment(text) and len(text) <= 7200 and text.count("\n") < 120:
             self.draft.request()
             return
-        self.send(text)
+        self.send(text, plain=literal)
 
     def located(self, text, hint, src):
         if self.input.toPlainText().strip() != text or self.busy:
@@ -816,6 +978,9 @@ class Window(QMainWindow):
         if OPEN.match(text) and tail.strip(' "“”`') in (hint.path, f"{hint.path}:{hint.first}"):
             self.input.clear()
             self.notice("已定位 " + src.rel + "，点击行号可选择要讨论的部分。")
+            return
+        if self.repo:
+            self.send(text)
             return
         a, b = self.explorer.code.selected()
         if not hint.first:
@@ -847,12 +1012,19 @@ class Window(QMainWindow):
         if self.input.toPlainText().strip() == text and not self.busy:
             self.notice(message, [("只讨论原话", lambda: self.submit(True))])
 
-    def send(self, text):
+    def send(self, text, *, plain=False):
         if not self.profile:
             self.notice("请先配置模型连接。", [("模型设置", self.configure_dialog)])
             return
-        context = self.context()
-        if self.include and not self.ref and not self.overview:
+        context = chat.Context() if plain else self.context()
+        if (
+            not plain
+            and not self.repo
+            and self.include
+            and not self.ref
+            and not self.overview
+            and not chat.no_read(text)
+        ):
             if "root" in self.explorer.jobs.current:
                 self.when_ready = text
                 self.notice(
@@ -887,18 +1059,34 @@ class Window(QMainWindow):
         p, profile, turns, mode = self.project, self.profile, list(self.turns), self.mode
         self.jobs.start(
             "ask",
-            lambda cancel, emit: chat.ask(p, profile, text, context, turns, mode, emit, cancel),
+            lambda cancel, emit: chat.ask(
+                p,
+                profile,
+                text,
+                context,
+                turns,
+                mode,
+                emit,
+                cancel,
+                progress=lambda status: emit(("status", status)),
+            ),
             self.received,
             self.failure,
-            self.transcript.delta,
+            self.incoming,
         )
 
+    def incoming(self, event):
+        if isinstance(event, tuple):
+            self.transcript.status(event[1])
+            self.scope_label.setText(clip(event[1], 42))
+        else:
+            self.transcript.delta(event)
+
     def send_without_context(self, text):
-        self.exclude()
-        self.send(text)
+        self.send(text, plain=True)
 
     def send_state(self, on):
-        self.send_btn.setIcon(icon("stop" if on else "send", "#103c30"))
+        self.send_btn.setIcon(icon("stop" if on else "send", "#161616"))
         self.send_btn.setToolTip("停止生成   Esc" if on else "发送   Enter")
         self.send_btn.setAccessibleName(self.send_btn.toolTip())
         if on:
@@ -907,7 +1095,7 @@ class Window(QMainWindow):
             self.show_context()
 
     def received(self, turn):
-        self.transcript.finish(turn.answer)
+        self.transcript.finish(turn.answer, turn=turn)
         self.send_state(False)
         self.pending = ""
         self.turns.append(turn)
@@ -916,6 +1104,12 @@ class Window(QMainWindow):
             self.refresh_history()
         except (CoderError, sqlite3.Error):
             self.notice("回复已显示，会话记录暂时无法写入。")
+
+    def reveal_ref(self, ref):
+        path, span = ref.rsplit(":", 1)
+        start, end = map(int, span.split("-"))
+        self.explorer.show()
+        self.explorer.reveal("./" + path, start, end)
 
     def failure(self, message):
         self.transcript.finish(message, False)
@@ -950,14 +1144,3 @@ class Window(QMainWindow):
         self.jobs.stop_all()
         self.explorer.jobs.stop_all()
         super().closeEvent(event)
-
-
-def re_negated(text):
-    import re
-
-    return re.search(
-        r"(?:不要|别|不必|不用|禁止|不要再)\s*(?:打开|查看|定位|读取|看|跳转|展开)|"
-        r"(?:do not|don't|never)\s+(?:open|read|show)",
-        text,
-        re.IGNORECASE,
-    )

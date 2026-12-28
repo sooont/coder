@@ -222,7 +222,12 @@ def _index(db, text, lang, version):
 
 
 def scan(
-    project: Local, profile: Path | None = None, *, cancel: Event | None = None, progress=lambda _: None
+    project: Local,
+    profile: Path | None = None,
+    *,
+    cancel: Event | None = None,
+    progress=lambda _: None,
+    paths=None,
 ) -> Report:
     require(isinstance(project, Local), "热点分析仅用于本地源码。")
     samples, total = _samples(profile) if profile else ({}, 0)
@@ -231,7 +236,7 @@ def scan(
     files = lines = definitions = skipped = 0
     with closing(sqlite3.connect(state() / "index.sqlite3", timeout=10)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS functions (hash TEXT PRIMARY KEY, spans TEXT NOT NULL)")
-        for rel in _paths(project):
+        for rel in _paths(project) if paths is None else paths:
             if cancel and cancel.is_set():
                 raise Cancelled()
             lang = language(rel)
