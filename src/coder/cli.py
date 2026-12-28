@@ -209,7 +209,10 @@ def _focus(project, args):
     report = stored(project) if args.stored else scan(project, args.profile)
     require(report, "没有找到历史报告。")
     if args.json:
-        print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
+        data = asdict(report)
+        for row, budget in zip(data["budgets"], report.budgets):
+            row.update(used=budget.used, share=budget.share)
+        print(json.dumps(data, ensure_ascii=False, indent=2))
         return
     print(
         f"{report.metric} · {report.files:,} 文件 · {report.lines:,} 行 · {report.definitions:,} 函数"
@@ -218,7 +221,8 @@ def _focus(project, args):
     if report.mapped is not None:
         print(f"映射到函数的采样权重 {report.mapped:.2f}%")
     for b in report.budgets:
-        print(f"\n{b.percent:g}% · {b.used:,}/{b.maximum:,} 行 · {len(b.items)} 个完整函数")
+        coverage = f" · 采样权重 {b.share:.2f}%" if b.share is not None else ""
+        print(f"\n{b.percent:g}% · {b.used:,}/{b.maximum:,} 行 · {len(b.items)} 个完整函数{coverage}")
         if not b.items:
             print("当前范围不能容纳完整候选函数，或没有匹配的证据。")
         for hit in b.items[:20]:

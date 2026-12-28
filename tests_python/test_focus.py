@@ -36,6 +36,15 @@ def test_nested_owner_is_innermost():
     assert all("1 处循环，最深 1 层" in x.reason for x in rows)
 
 
+def test_ordinary_joins_and_variable_names_do_not_imply_a_wait_or_allocation():
+    code = 'def f(new):\n    new = os.path.join(root, name)\n    return "\\n".join(lines)\n'
+    assert symbols.parse(code, "python")[0].score == 1
+    assert symbols.parse("function f() { return path.join(a,b) }", "javascript")[0].score == 1
+    assert "同步" in symbols.parse("def f(t): t.join(timeout=1)", "python")[0].reason
+    assert "同步" in symbols.parse("void f() { thread.join(); }", "cpp")[0].reason
+    assert "分配" in symbols.parse("function f() { return new Set() }", "javascript")[0].reason
+
+
 def test_prefilter_has_no_false_negative():
     words = [
         "syncthreads",

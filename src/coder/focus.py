@@ -211,7 +211,7 @@ def _paths(project):
 
 
 def _index(db, text, lang, version):
-    key = "v2:" + lang + ":" + version
+    key = "v3:" + lang + ":" + version
     record = db.execute("SELECT spans FROM functions WHERE hash=?", (key,)).fetchone()
     if record:
         return [Symbol(**item) for item in json.loads(record[0])]

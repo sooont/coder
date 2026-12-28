@@ -54,7 +54,7 @@ RISK = (
         7,
         re.compile(
             r"syncthreads|threadfence|atomic\w*|mutex|\.lock\(|\bwait\(|"
-            r"synchronize|\.join\(|fence\(|barrier\(",
+            r"synchronize|\.join\(\s*(?=\)|timeout\s*=)|fence\(|barrier\(",
             re.IGNORECASE,
         ),
     ),
@@ -67,11 +67,11 @@ RISK = (
         ),
     ),
     (
-        "重复分配",
+        "分配线索",
         5,
         re.compile(
-            r"\b(?:malloc|calloc|realloc|cudaMalloc\w*|new|empty|zeros|ones|"
-            r"make|Box::new|Vec::new)\b"
+            r"\bnew(?=\s+[\w:])|\b(?:malloc|calloc|realloc|cudaMalloc\w*|"
+            r"empty|zeros|ones|make|new)(?=\s*\()"
         ),
     ),
     (

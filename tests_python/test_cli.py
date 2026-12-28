@@ -36,3 +36,4 @@ def test_cli_focus_works_offline(project, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["definitions"] == 1
     assert [b["percent"] for b in report["budgets"]] == [0.1, 1]
+    assert all(b["used"] == 0 and b["share"] is None for b in report["budgets"])

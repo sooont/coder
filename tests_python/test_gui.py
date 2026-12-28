@@ -229,9 +229,11 @@ def test_answer_in_same_composer_preserves_code_and_undo(window, project, qtbot,
     pos = editor.textCursor().position()
     d.request()
     qtbot.waitUntil(lambda: not window.busy)
-    assert window.attach_btn.text() == "回答问题" and not d.proposal
-    assert window.attach_btn.width() >= window.attach_btn.fontMetrics().horizontalAdvance("回答问题")
-    window.attach_btn.click()
+    assert window.discuss_btn.text() == "回答问题" and not d.proposal
+    assert window.discuss_btn.sizeHint().width() >= window.discuss_btn.fontMetrics().horizontalAdvance(
+        "回答问题"
+    )
+    window.discuss_btn.click()
     assert editor.parked and editor.raw() == "" and d.dirty
     assert len([e for e in window.findChildren(QPlainTextEdit) if not e.isReadOnly()]) == 1
     editor.insertPlainText("空列表返回零")
@@ -253,12 +255,39 @@ def test_answer_in_same_composer_preserves_code_and_undo(window, project, qtbot,
     d.leave(clear=True)
 
 
+def test_can_redirect_a_suggestion_without_waiting_for_a_question(window, project, qtbot, monkeypatch):
+    seen = []
+
+    def assess(p, profile, sel, text, question, *args, **kwargs):
+        seen.append(question)
+        value = "None" if "None" in question else "0"
+        return Advice("按约定处理。", Proposal(2, 2, text.splitlines()[1], f"    return {value}"))
+
+    monkeypatch.setattr(chat, "advise", assess)
+    window.fill("空列表返回零")
+    d = make_draft(window)
+    original = d.editor.raw()
+    window.attach_btn.click()
+    d.request()
+    qtbot.waitUntil(lambda: not window.busy)
+    assert d.proposal.after.endswith("0") and window.discuss_btn.text() == "补一句"
+    window.discuss_btn.click()
+    assert d.editor.parked and not d.proposal
+    d.editor.insertPlainText("改成返回 None")
+    qtbot.keyClick(d.editor, K.Key_Return)
+    qtbot.waitUntil(lambda: not window.busy)
+    assert seen[1].startswith(seen[0]) and seen[1].endswith("改成返回 None")
+    assert d.editor.raw() == original and d.proposal.after.endswith("None")
+    assert project.read("src/calc.py").version == d.selection.source.version
+    d.leave(clear=True)
+
+
 def test_cancel_explanation_restores_selection_and_prevents_switch(window, qtbot, tmp_path):
     d = make_draft(window)
     editor = d.editor
     original = editor.raw()
     editor.selectAll()
-    window.attach_btn.click()
+    window.discuss_btn.click()
     editor.insertPlainText("还没有发出的想法")
     window.open_local(tmp_path)
     assert editor.parked and window.project.root != tmp_path

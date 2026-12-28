@@ -247,7 +247,9 @@ class Window(QMainWindow):
             btn.style().polish(btn)
 
     def discuss_mode(self):
-        if self.draft.active:
+        if self.draft.selection:
+            self.draft.begin_reply()
+        elif self.draft.active:
             self.draft.leave()
         else:
             self.input.setFocus()
@@ -591,7 +593,9 @@ class Window(QMainWindow):
         self.explorer.tabs.setCurrentIndex(2)
 
     def start_write(self):
-        if self.draft.active:
+        if self.input.parked:
+            self.draft.end_reply()
+        elif self.draft.active:
             self.input.setFocus()
         elif self.explorer.source and self.project.drafts and not self.input.raw().strip():
             self.explorer.write()
