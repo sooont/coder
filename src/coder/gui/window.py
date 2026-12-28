@@ -20,7 +20,8 @@ from PySide6.QtWidgets import (
     QSplitter,
 )
 
-from .. import __version__, chat, repository
+from .. import __version__, chat, documents, repository
+from ..actions import Confirmation
 from ..completion import likely_fragment
 from ..config import CoderError, save_settings, settings, source_root
 from ..guards import protect, release
@@ -28,6 +29,7 @@ from ..history import History
 from ..intent import OPEN, file_hint, navigate, source_question
 from ..profiles import MODES, connection
 from ..remote import Remote, sites
+from ..tasks import status_request
 from ..workspace import Local
 from .dialogs import ModelForm
 from .draft import DraftController, shortcut
@@ -56,6 +58,8 @@ class Window(QMainWindow):
         self.when_ready = ""
         self.include = False
         self.repo = False
+        self.full = False
+        self.approval = None
         self.outline_only = False
         self.available = []
         self.settings_form = None
@@ -202,7 +206,7 @@ class Window(QMainWindow):
         across.addStretch(1)
         self.hero, welcome = pane(gap=9, pad=(0, 0, 0, 16))
         welcome.addWidget(mark("brand", 38), alignment=Qt.AlignmentFlag.AlignHCenter)
-        welcome.addWidget(label("今天想改点什么？", "hero"), alignment=Qt.AlignmentFlag.AlignHCenter)
+        welcome.addWidget(label("今天想做点什么？", "hero"), alignment=Qt.AlignmentFlag.AlignHCenter)
         body.addWidget(self.hero)
         self.notice_bar, self.notices = pane(pad=(6, 2, 6, 2), gap=5)
         body.addWidget(self.notice_bar)
@@ -225,6 +229,7 @@ class Window(QMainWindow):
         self.input.setAccessibleName("输入问题")
         self.input.setPlaceholderText("直接说你的意图，或写几行伪代码，Ctrl+Enter 补齐…")
         self.input.submitted.connect(self.submit)
+        self.input.attachment.connect(self.attach_file)
         self.input.stopped.connect(self.escape)
         self.input.focused.connect(self.input_focus)
         self.input.textChanged.connect(self.input_changed)
@@ -256,6 +261,10 @@ class Window(QMainWindow):
         row(body, self.access_btn, (self.scope_label, 1), self.keys)
         self.prompts, actions = pane(horizontal=True, gap=8, pad=(0, 12, 0, 0))
         actions.addStretch()
+        self.file_prompt = button(
+            "读文档", self.pick_attachment, "file", "quick", "附加一份本机文档或表格"
+        )
+        actions.addWidget(self.file_prompt)
         for i, (name, title, desc, _) in enumerate(PROMPTS):
             b = button(title, lambda n=i: self.prompt(n), name, "quick", desc)
             actions.addWidget(b)
@@ -450,6 +459,7 @@ class Window(QMainWindow):
         self.local_details = None
         self.when_ready = ""
         self.repo = repository.enabled(project, self.profile)
+        self.full = repository.full_access(project, self.profile)
         self.outline_only = False
         self.include = self.repo or chat.automatic(project, self.profile)
         if isinstance(project, Local):
@@ -460,7 +470,7 @@ class Window(QMainWindow):
                 save_settings(last=path, recent=[path] + [s for s in recents if s != path][:7])
             except (OSError, CoderError):
                 self.notice("无法保存最近目录，仍可继续浏览。")
-        self.setWindowTitle(project.label + " · Coder")
+        self.setWindowTitle(f"{project.label} · Coder {__version__}")
         self.project_btn.setText(clip(project.label, 17))
         self.project_btn.setToolTip(str(project.root or project.label))
         self.crumb.setText(clip(project.label, 20))
@@ -653,6 +663,8 @@ class Window(QMainWindow):
         self.input.setFocus()
 
     def notice(self, message, actions=()):
+        if self.approval and not any(title == self.approval.accept for title, _ in actions):
+            return
         self.notice_timeout.stop()
         while self.notices.count():
             old = self.notices.takeAt(0).widget()
@@ -674,6 +686,9 @@ class Window(QMainWindow):
         self.notice_bar.show()
 
     def dismiss_notice(self):
+        if self.approval:
+            self.answer_approval(False)
+            return
         self.when_ready = ""
         self.notice_bar.hide()
 
@@ -754,12 +769,41 @@ class Window(QMainWindow):
         self.show_context()
         self.input.setFocus()
 
+    def pick_attachment(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择要引用的文件", str(self.project.root or Path.home())
+        )
+        if path:
+            self.attach_file(path)
+
+    def attach_file(self, path):
+        if not path or not isinstance(self.project, Local) or self.draft.active or self.busy:
+            self.notice("请在本机对话中一次附加一个文件。")
+            return
+        p = self.project
+        self.notice("正在提取文档文字…")
+
+        def ready(context):
+            if self.draft.active or self.busy or self.project is not p:
+                return
+            self.ref = context
+            self.show_context()
+            self.notice("只引用此文件。点文件名预览本轮会发送的内容。")
+
+        limit = min(14_000, max(350, (self.profile.input_limit - 1150) // 2)) if self.profile else 5000
+        self.jobs.start(
+            "attachment", lambda *_: chat.attach_file(p, Path(path), limit=limit), ready, self.notice
+        )
+
     def context_menu(self):
         if self.draft.selection:
             self.draft.toggle_question()
             return
         items = []
+        if isinstance(self.project, Local):
+            items.append(("添加文件…", self.pick_attachment))
         if isinstance(self.project, Local) and self.profile:
+            items.append((f"完整访问 · 文件、终端、联网和代码 · {self.profile.model}", self.use_full))
             items.append((f"按需检索仓库，发送片段给 {self.profile.model}", self.use_repo))
         if self.context().content:
             items.append(("预览本轮资料", self.view_context))
@@ -771,18 +815,26 @@ class Window(QMainWindow):
         ]
         self.menu(self.attach_btn if self.access_btn.isHidden() else self.access_btn, items)
 
-    def set_repo(self, on):
+    def set_repo(self, on, *, full=False):
         if self.busy:
             self.notice("请先停止本轮检索，再切换资料范围。")
             return False
-        if self.repo != on:
+        if self.repo != on or self.full != full:
             try:
-                repository.authorize(self.project, self.profile, on)
+                repository.authorize(self.project, self.profile, on, full=full)
             except (OSError, CoderError):
                 self.notice("无法保存仓库读取设置，当前范围未改变。")
                 return False
             self.repo = on
+            self.full = full
         return True
+
+    def use_full(self):
+        if self.set_repo(True, full=True):
+            self.ref = None
+            self.include = True
+            self.show_context()
+            self.notice("已开启通用工具。命令和新建文件先预览，修改已有代码仍由你接受。")
 
     def use_repo(self):
         if self.set_repo(True):
@@ -821,7 +873,7 @@ class Window(QMainWindow):
                 if src and not self.explorer.isHidden()
                 else None
             )
-            return chat.repo_context(self.project, focus)
+            return chat.repo_context(self.project, focus, full=self.full)
         if self.include and self.overview:
             if (
                 isinstance(self.project, Local)
@@ -845,7 +897,8 @@ class Window(QMainWindow):
 
     def input_changed(self):
         self.when_ready = ""
-        self.notice_bar.hide()
+        if not self.approval:
+            self.notice_bar.hide()
         self.show_context()
 
     def show_context(self):
@@ -855,7 +908,9 @@ class Window(QMainWindow):
         self.context_row.setVisible(bool(self.ref and c.label))
         self.access_btn.setVisible(not self.draft.active)
         self.access_btn.setText(
-            "仓库只读"
+            "完整访问"
+            if c.full
+            else "仓库只读"
             if c.repository
             else "引用选区"
             if self.ref
@@ -864,6 +919,15 @@ class Window(QMainWindow):
             else "仅对话"
         )
         self.access_btn.setToolTip(c.label + "  ·  点击更改可读取的资料")
+        self.access_btn.setIcon(icon("command" if c.full else "lock"))
+        self.file_prompt.setVisible(isinstance(self.project, Local))
+        if not self.draft.active:
+            self.input.setPlaceholderText(
+                "说说要办的事，或贴一段代码…"
+                if c.full
+                else "直接说你的意图，或写几行伪代码，Ctrl+Enter 补齐…"
+            )
+            self.discuss_btn.setText("助手" if self.full else "讨论")
         self.context_btn.setText(clip(c.label, 37))
         self.context_btn.setToolTip("点击预览 · " + c.label)
         if self.draft.active:
@@ -903,6 +967,9 @@ class Window(QMainWindow):
             self.submit()
 
     def submit(self, literal=False):
+        if "attachment" in self.jobs.current:
+            self.notice("文件还在读取，完成后即可发送。")
+            return
         if self.busy:
             return
         if self.draft.active and not literal:
@@ -914,7 +981,7 @@ class Window(QMainWindow):
             return
         self.notice_bar.hide()
         if not literal and not self.ref:
-            nav = navigate(text, self.available)
+            nav = None if self.full and status_request(text) else navigate(text, self.available)
             if nav and nav.direct:
                 self.open_site(nav.choices[0], nav.remainder, nav.file)
                 return
@@ -944,7 +1011,10 @@ class Window(QMainWindow):
                 and self.repo
                 and not OPEN.match(text)
                 and not chat.no_read(text)
-                and repository.readable(hint.path)
+                and (
+                    repository.readable(hint.path)
+                    or (self.full and Path(hint.path).suffix.casefold() in documents.DOCUMENTS)
+                )
             ):
                 self.explorer.show()
                 self.fit_panes()
@@ -1069,14 +1139,38 @@ class Window(QMainWindow):
                 emit,
                 cancel,
                 progress=lambda status: emit(("status", status)),
+                confirm=lambda request: self.wait_for_approval(request, emit, cancel),
             ),
             self.received,
             self.failure,
             self.incoming,
         )
 
+    @staticmethod
+    def wait_for_approval(request, emit, cancel):
+        emit(request)
+        return request.wait(cancel)
+
+    def answer_approval(self, accept):
+        request = self.approval
+        self.approval = None
+        self.notice_bar.hide()
+        if request:
+            request.decide(accept)
+            self.transcript.status("已确认，正在执行…" if accept else "已跳过。")
+
     def incoming(self, event):
-        if isinstance(event, tuple):
+        if isinstance(event, Confirmation):
+            self.approval = event
+            self.transcript.status(event.title + "\n\n" + event.preview)
+            self.notice(
+                "请先核对上方的内容与路径。",
+                [
+                    ("跳过", lambda: self.answer_approval(False)),
+                    (event.accept, lambda: self.answer_approval(True)),
+                ],
+            )
+        elif isinstance(event, tuple):
             self.transcript.status(event[1])
             self.scope_label.setText(clip(event[1], 42))
         else:
@@ -1098,12 +1192,38 @@ class Window(QMainWindow):
         self.transcript.finish(turn.answer, turn=turn)
         self.send_state(False)
         self.pending = ""
-        self.turns.append(turn)
+        self.turns.append(chat.Turn(turn.question, turn.answer, turn.context))
         try:
             self.session = self.history.add(self.project.origin, self.binding, self.session, turn)
             self.refresh_history()
         except (CoderError, sqlite3.Error):
             self.notice("回复已显示，会话记录暂时无法写入。")
+        if turn.review:
+            selection, tip = turn.review
+            self.reveal_ref(selection.label)
+
+            def show_suggestion():
+                try:
+                    selection.verify(self.project)
+                except CoderError as exc:
+                    self.notice(str(exc))
+                    return
+                self.draft.start(selection)
+                if self.draft.selection == selection:
+                    self.draft.snapshot = self.input.raw()
+                    self.draft.question = turn.question
+                    self.draft.refresh_attachment()
+                    self.draft.offer(tip.proposal)
+
+            if tip.proposal:
+                if self.input.raw():
+                    self.notice("已保留你正在输入的内容。", [("查看建议", show_suggestion)])
+                else:
+                    show_suggestion()
+        elif "新建文件" in turn.context:
+            self.explorer.load_root()
+            if turn.refs:
+                self.reveal_ref(turn.refs[0])
 
     def reveal_ref(self, ref):
         path, span = ref.rsplit(":", 1)
@@ -1112,6 +1232,8 @@ class Window(QMainWindow):
         self.explorer.reveal("./" + path, start, end)
 
     def failure(self, message):
+        if self.approval:
+            self.answer_approval(False)
         self.transcript.finish(message, False)
         if not self.input.toPlainText().strip():
             self.fill(self.pending)

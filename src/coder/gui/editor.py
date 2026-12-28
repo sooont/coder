@@ -204,6 +204,7 @@ class Code(QPlainTextEdit):
 
 
 class Composer(QPlainTextEdit):
+    attachment = Signal(str)
     submitted = Signal()
     complete = Signal()
     accept_suggestion = Signal()
@@ -222,6 +223,20 @@ class Composer(QPlainTextEdit):
         self.setTabChangesFocus(True)
         self.textChanged.connect(self.adjust)
         self.adjust()
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls() and any(url.isLocalFile() for url in event.mimeData().urls()):
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        files = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if files:
+            self.attachment.emit(files[0] if len(files) == 1 else "")
+            event.acceptProposedAction()
+            return
+        super().dropEvent(event)
 
     def begin_reply(self):
         """Reuse the composer without disturbing the draft's undo stack or cursor."""

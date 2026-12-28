@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import documents
 from ..config import CoderError, require
 from ..editing import Selection, undo_write
 from ..focus import scan, stored
@@ -462,10 +463,12 @@ class Explorer(QWidget):
             if miss:
                 miss(message)
 
-        self.jobs.start("file", lambda *_: p.read(rel), done, fail)
+        self.jobs.start("file", lambda *_: documents.read(p, rel), done, fail)
 
     def display(self, src, first=0, last=0):
         self.source = src
+        self.write_btn.setVisible(self.project.drafts and not documents.office(src.rel))
+        self.guard_btn.setVisible(not self.project.remote and not documents.office(src.rel))
         self.guards = []
         self.path.setText(clip(src.rel.rsplit("/", 1)[-1], 24))
         self.path.setToolTip(src.rel)
@@ -516,6 +519,7 @@ class Explorer(QWidget):
     def write(self):
         try:
             require(self.project.drafts, "这个远程项目只允许只读浏览和引用。")
+            require(not self.source or not documents.office(self.source.rel), "该文档只可浏览和引用。")
             self.draft.emit(self.selected())
         except CoderError as exc:
             self.notice.emit(str(exc))

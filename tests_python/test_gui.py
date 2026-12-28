@@ -506,3 +506,110 @@ def test_repo_question_does_not_treat_natural_text_as_code(window, qtbot, monkey
     window.submit()
     qtbot.waitUntil(lambda: bool(window.turns), timeout=2000)
     assert not window.draft.active
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_command_decision_stays_visible_and_never_runs_on_rejection(
+    qtbot, window, monkeypatch, project, cancel
+):
+    from coder import actions
+    from coder.tasks import Tasks
+
+    monkeypatch.setattr(Tasks, "decide", lambda _: {"action": "command", "target": "run-tests"})
+    started = []
+    monkeypatch.setattr(actions.subprocess, "Popen", lambda *a, **k: started.append(True))
+    window.use_full()
+    window.fill("运行一下测试")
+    window.submit()
+    qtbot.waitUntil(lambda: bool(window.approval))
+    decision = window.approval
+    assert decision.preview.endswith("run-tests") and str(project.root) in decision.preview
+    window.fill("我先写一点自己的思路")
+    window.notice("其他进度")
+    assert window.notice_bar.isVisible()
+    if cancel:
+        window.escape()
+    else:
+        window.dismiss_notice()
+    qtbot.waitUntil(lambda: not window.busy)
+    assert decision.ready.is_set() and not decision.accepted and not started
+    assert window.input.raw() == "我先写一点自己的思路"
+    if not cancel:
+        assert "未执行" in window.turns[-1].answer
+
+
+def test_one_attachment_is_used_once_without_paths_or_surrounding_repo(
+    window, qtbot, monkeypatch, tmp_path
+):
+    f = tmp_path / "figures.csv"
+    f.write_text("apples,23", encoding="utf8")
+    prompts = []
+
+    def answer(p, messages, *args, **kwargs):
+        prompts.append(str(messages))
+        return "23"
+
+    monkeypatch.setattr(chat.model, "complete", answer)
+    window.use_full()
+    window.input.attachment.emit(str(f))
+    qtbot.waitUntil(lambda: window.ref is not None)
+    assert window.context().attachment == f and not window.context().full
+    window.fill("有几个苹果")
+    window.submit()
+    qtbot.waitUntil(lambda: bool(window.turns))
+    assert "apples,23" in prompts[0] and "calc.py" not in prompts[0] and tmp_path.name not in prompts[0]
+    assert window.ref is None and window.context().full
+    window.use_repo()
+    assert window.context().repository and not window.context().full
+
+
+def test_assistant_code_review_in_same_composer(qtbot, project, window, monkeypatch):
+    from coder.tasks import Tasks
+
+    before = project.read("src/calc.py")
+    monkeypatch.setattr(
+        Tasks, "decide", lambda _: {"action": "review", "target": "src/calc.py", "first": 1, "last": 2}
+    )
+    monkeypatch.setattr(
+        chat,
+        "advise",
+        lambda *args: Advice(
+            "给空列表一个默认值。",
+            Proposal(2, 2, before.lines[1], "    return sum(values)/len(values) if values else 0"),
+        ),
+    )
+    window.use_full()
+    window.fill("修复 src/calc.py 的空列表报错")
+    window.submit()
+    qtbot.waitUntil(lambda: bool(window.draft.proposal))
+    qtbot.waitUntil(lambda: window.explorer.source is not None)
+    assert not window.turns[-1].review
+    assert window.draft.editor is window.input and window.draft.selection.source == before
+    assert window.explorer.source == before
+    qtbot.keyClick(window.input, K.Key_Tab)
+    assert window.input.raw().endswith("else 0") and project.read(before.rel) == before
+    qtbot.keyClick(window.input, K.Key_S, M.ControlModifier)
+    assert window.draft.confirm.isVisible() and project.read(before.rel) == before
+    window.draft.confirm.click()
+    qtbot.waitUntil(lambda: project.read(before.rel) != before)
+    assert project.read(before.rel).text.endswith("\n\n# untouched\r\n")
+    window.explorer.undo()
+    qtbot.waitUntil(lambda: project.read(before.rel) == before)
+
+
+def test_confirmed_new_file_is_revealed(qtbot, window, project, monkeypatch):
+    from coder.tasks import Tasks
+
+    monkeypatch.setattr(
+        Tasks, "decide", lambda _: {"action": "create", "target": "ideas.md", "content": "Note."}
+    )
+    window.use_full()
+    window.fill("新建一份笔记")
+    window.submit()
+    qtbot.waitUntil(lambda: bool(window.approval))
+    assert not (project.root / "ideas.md").exists()
+    window.answer_approval(True)
+    qtbot.waitUntil(lambda: bool(window.turns))
+    assert project.read("ideas.md").text == "Note."
+    qtbot.waitUntil(lambda: window.explorer.source is not None)
+    assert window.explorer.source.rel == "ideas.md"

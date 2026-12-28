@@ -7,6 +7,7 @@ import getpass
 import json
 import re
 import sys
+import time
 from dataclasses import asdict
 from pathlib import Path
 
@@ -57,6 +58,21 @@ def parser():
     doctor = cmd("doctor", "检查连接和资源", False)
     doctor.add_argument("--probe", action="store_true", help="实际发一条短问题")
     cmd("source", "显示已注册的源码路径", False)
+    status = cmd("status", "查看本机或已配置机器的运行状态", False)
+    target = status.add_mutually_exclusive_group()
+    target.add_argument("--site", help="已有的 SSH 连接或别名")
+    target.add_argument(
+        "--all", action="store_true", help="查看所有已配置的远程主机，每个 SSH 主机只查一次"
+    )
+    status.add_argument(
+        "--watch",
+        type=int,
+        nargs="?",
+        const=5,
+        metavar="SECONDS",
+        help="重复刷新，默认间隔 5 秒，Ctrl+C 退出",
+    )
+    status.add_argument("--count", type=int, help="与 --watch 一起使用，限制刷新次数")
     cmd("sites", "列出可用的只读远程连接", False)
     cmd("sessions", "列出当前项目和模型的会话")
     ls = cmd("ls", "列出项目文件或可选远程目录")
@@ -78,6 +94,9 @@ def parser():
             p.add_argument("--last", action="store_true", help="打开最近的本机项目")
         p.add_argument("--session", default="")
         group = p.add_mutually_exclusive_group()
+        group.add_argument(
+            "--full", action="store_true", help="通用工具和代码检索，执行命令与新建文件前预览"
+        )
         group.add_argument("--ref", help="明确引用 path:first-last")
         group.add_argument(
             "--repo", action="store_true", help="允许检索本机仓库，向当前模型发送相关源码片段"
@@ -125,8 +144,12 @@ def _context(args, project, profile, question):
         return chat.Context()
     if args.outline:
         return chat.outline(project, project.tree())
-    if getattr(args, "repo", False) or repository.enabled(project, profile):
+    if getattr(args, "full", False) and isinstance(project, Local):
+        return chat.repo_context(project, full=True)
+    if getattr(args, "repo", False):
         return chat.repo_context(project)
+    if repository.enabled(project, profile):
+        return chat.repo_context(project, full=repository.full_access(project, profile))
     if not chat.automatic(project, profile):
         return chat.Context()
     if isinstance(project, Local) and profile.trusted_local:
@@ -145,6 +168,13 @@ def _context(args, project, profile, question):
         if chat.OVERVIEW.search(question):
             return chat.local_overview(project, project.tree())
     return chat.outline(project, project.tree())
+
+
+def _confirm(request):
+    print(f"\n{request.title}\n{request.preview}", file=sys.stderr)
+    if not sys.stdin.isatty():
+        return False
+    return input(request.accept + "？ [y/N] ").strip().lower() in {"y", "yes", "是"}
 
 
 def _discussion(args, project, profile, history):
@@ -169,7 +199,13 @@ def _discussion(args, project, profile, history):
                 args.ref = q[5:].strip()
                 print("下一轮引用", args.ref)
                 continue
-            nav = navigate(q, sites())
+            from .tasks import status_request
+
+            nav = (
+                None
+                if status_request(q) and (args.full or repository.full_access(project, profile))
+                else navigate(q, sites())
+            )
             if nav:
                 print("可切换到 " + "、".join(x.name for x in nav.choices))
                 chosen = input("输入连接名称，直接回车保留原话讨论 › ").strip()
@@ -181,6 +217,7 @@ def _discussion(args, project, profile, history):
                         folder = input("项目目录 › ").strip()
                         require(folder in names, "请选择列出的项目。")
                     project, session, args.ref = Remote(site, folder), "", None
+                    args.full = args.repo = False
                     if nav.remainder:
                         print("待讨论", nav.remainder)
                     continue
@@ -202,8 +239,11 @@ def _discussion(args, project, profile, history):
                 args.mode,
                 on_chunk=lambda s: print(s, end="", flush=True),
                 progress=lambda s: print(s, file=sys.stderr),
+                confirm=_confirm,
             )
             print()
+            if turn.urls:
+                print("网页来源", *turn.urls, sep="\n", file=sys.stderr)
             session = history.add(project.origin, profile.binding, session, turn)
             print(f"会话 {session}", file=sys.stderr)
         if args.command == "ask":
@@ -239,8 +279,36 @@ def _focus(project, args):
             print(f"  {share}{hit.symbol} · {hit.ref} · {hit.reason}")
 
 
+def _status(args):
+    from .actions import cluster_status, machine, remote_status
+
+    require(args.watch is None or 1 <= args.watch <= 86400, "刷新间隔应在 1 秒到 1 天之间。")
+    require(args.count is None or (args.watch and args.count > 0), "请搭配 --watch 使用正数 --count。")
+    targets = sites() if args.all else [site_for(args.site)] if args.site else []
+    require(not args.all or targets, "还没有配置只读 SSH 连接。")
+    local = None if targets else Local(Path.cwd())
+    iteration = 0
+    while True:
+        start = time.monotonic()
+        if local:
+            report = machine(local)
+        elif args.site and not args.watch:
+            report = remote_status(targets[0])
+        else:
+            report = cluster_status(targets)
+        if args.watch and sys.stdout.isatty():
+            print("\033[H\033[2J", end="")
+        print(report, flush=True)
+        iteration += 1
+        if not args.watch or iteration == args.count:
+            return
+        time.sleep(max(0.1, args.watch - (time.monotonic() - start)))
+
+
 def run(args):
     cmd = args.command
+    if cmd == "status":
+        return _status(args)
     if cmd == "setup":
         if args.existing:
             p = existing_profile()

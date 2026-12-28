@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import time
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import require, state
@@ -25,11 +25,18 @@ class Turn:
     question: str
     answer: str
     context: str
+    review: tuple | None = field(default=None, repr=False, compare=False)
 
     @property
     def refs(self) -> tuple[str, ...]:
         """Only the workbench's source locations, never guessed links in Markdown."""
         return tuple(s for s in self.context.splitlines()[1:] if re.fullmatch(r"[^:]+:\d+-\d+", s))
+
+    @property
+    def urls(self) -> tuple[str, ...]:
+        return tuple(
+            s[1:] for s in self.context.splitlines()[1:] if re.fullmatch(r"@https?://[^\s]+", s)
+        )
 
 
 class History:

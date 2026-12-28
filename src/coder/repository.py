@@ -81,11 +81,19 @@ def enabled(project: Project, profile) -> bool:
     )
 
 
-def authorize(project: Project, profile, enable: bool):
+def full_access(project: Project, profile) -> bool:
+    return enabled(project, profile) and access_id(project, profile) in settings(True).get(
+        "taskAccess", []
+    )
+
+
+def authorize(project: Project, profile, enable: bool, *, full=False):
     require(isinstance(project, Local) and profile, "请先选择本机项目和模型。")
     entries = set(settings(True).get("repoAccess", []))
+    tasks = set(settings(True).get("taskAccess", []))
     (entries.add if enable else entries.discard)(access_id(project, profile))
-    save_settings(repoAccess=sorted(entries))
+    (tasks.add if enable and full else tasks.discard)(access_id(project, profile))
+    save_settings(repoAccess=sorted(entries), taskAccess=sorted(tasks))
 
 
 def language(path: str):

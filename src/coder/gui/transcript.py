@@ -159,9 +159,19 @@ class Transcript(QScrollArea):
         return entry
 
     def sources(self, turn):
+        if turn.urls:
+            urls = "\n".join(turn.urls)
+            links = button(
+                f"复制网页来源 · {len(turn.urls)}",
+                lambda: QApplication.clipboard().setText(urls),
+                "link",
+                "evidence",
+                urls,
+            )
+            row(self.last_body, links, None)
         if not turn.refs:
-            if turn.context.startswith("本机统计"):
-                self.last_body.addWidget(label(turn.context, "small"))
+            if turn.context.startswith(("本机统计", "工具")):
+                self.last_body.addWidget(label(turn.context.splitlines()[0], "small"))
             return
         refs = turn.refs
         caption = turn.context.splitlines()[0]

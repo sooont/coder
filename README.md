@@ -2,9 +2,11 @@
 
 [中文指南](README.zh-CN.md) · [Native desktop and CLI](docs/python.md) · [Profile formats](docs/profiles.md) · [Contributing](CONTRIBUTING.md)
 
-**Coder 0.8** is a native Python workbench for developers who maintain their own code. Ask a question about a project, open the lines behind the answer, and work on one change in the same chat. You decide what to write and what to keep.
+**Coder 0.9** is a native Python assistant for developers who maintain their own code. In one chat you can check a document, look up a reference, run a failing test and review the exact lines behind the failure. You decide what to write and what to keep.
 
-The read-only agent can look up definitions, find callers and read selected ranges. Click the scope below the composer to enable it for a local project and model. `coder stats --lines` runs entirely on your machine. `coder ask --repo "Where is this request validated?"` can send matching paths and excerpts to the configured model.
+Click the scope below the composer to choose access for a local project and model. **仓库只读** finds definitions and callers and can send paths and source excerpts to the configured model. **完整访问** adds document reading, public web search, hardware status, calculations, terminal commands and new text files. You can also drag a document into chat to share just that file.
+
+Review each proposed command and its working directory before running it. Confirmed commands run with your account’s permissions and can change files outside the project or bypass editor locks. New files have a separate preview. SSH browsing remains read-only.
 
 ![One-line review in the native desktop with a local test fixture](docs/native-review.png)
 
@@ -25,14 +27,17 @@ On Windows, `.\Install-Python.ps1` creates its own environment and shortcuts. Wi
 1. In model settings, enter a Chat Completions base URL, model ID and optional key. Use `python -m coder doctor --probe` for a short live check.
 2. Write directly in chat. Press **Ctrl+Enter** to complete an idea. Select lines to restrict the request. **Tab** accepts into the same input, **Esc** dismisses, **Ctrl+Z** undoes.
 3. To edit a file, select lines in the right pane and click **我来写**. Use **补一句** to steer the next suggestion or **回答问题** to answer a clarification in place. Your draft, cursor and undo history stay intact.
-4. A review can recommend keeping the original. Each actionable suggestion covers one span of at most six lines before and after. **Ctrl+S** previews a diff in chat. Only the confirmation button writes to a local file. SSH projects remain read-only.
+4. A review can recommend keeping the original. Each actionable suggestion covers one span of at most six lines before and after. **Ctrl+S** previews a diff in chat. Click **确认写入** to save the edit.
 5. Use the lock icon to protect a selection and optionally attach a maintenance note. This guard applies to saves and undo in this native installation. Other applications retain their own file permissions.
 
 For a first command-line session try
 
 ```sh
 python -m coder complete "print（ab)"
-python -m coder ask --outline "Where should I start reading?"
+python -m coder stats --lines
+python -m coder ask --repo "Where is this request validated?"
+python -m coder ask --full "Run python -m pytest and suggest one fix for the first failure."
+python -m coder status
 python -m coder focus --project .
 ```
 

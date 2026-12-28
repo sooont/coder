@@ -89,6 +89,24 @@ class Advice:
     needs_input: bool = False
 
 
+def checked_python(selection: Selection, change: Proposal):
+    """Validate a suggestion in its original module without executing project code."""
+    if not selection.source.rel.lower().endswith((".py", ".pyw")):
+        return
+
+    def validate(text):
+        compile(text.removeprefix("\ufeff"), selection.source.rel, "exec", dont_inherit=True)
+
+    try:
+        validate(selection.source.text)
+    except (SyntaxError, ValueError, RecursionError):
+        return
+    try:
+        validate(selection.replaced(change.apply(selection.text, selection.first)))
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        raise CoderError("这项建议会破坏原有 Python 语法，已拦下。") from exc
+
+
 def _changed_lines(first: int, before: str, after: str) -> Proposal:
     """Keep one anchor line for a pure insertion or deletion."""
     old, new = before.split("\n"), after.split("\n")
