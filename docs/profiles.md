@@ -4,7 +4,7 @@
 
 | 输入 | 默认计算 | 注意 |
 | --- | --- | --- |
-| Node、Chrome `.cpuprofile` | V8 叶帧样本数 | 声明行帮助定位函数。JIT 内联可能让样本归到调用者 |
+| Node、Chrome `.cpuprofile` | V8 叶帧样本数 | 缺少源码路径的帧保留在总样本数中，列为未归因。JIT 内联可能让样本归到调用者 |
 | Go 或其他符号化 pprof，`.pprof`、`.pb.gz` | 叶位置的采样权重 | 用 `--metric cpu` 等指定采样类型，未解析的权重留在分母中 |
 | 折叠栈 `.folded` | 每条栈最末帧的权重 | 一行如 `main;parse;decode 190`，或 `main;src/file.c:47 20` |
 | Nsight Systems `cuda_gpu_kern_sum` 的 CSV | 每个内核总时间除以全部内核总时间 | 不能当成墙钟时间或 GPU 利用率 |
@@ -66,6 +66,10 @@ coder focus --profile run.cupti.json --width 4 --windows 1,2,3
 ## 实验记录与原始活动
 
 一个 `coder.trials/v1` 文件包含目标清单的 `digest` 与 `cases` 数组。每个案例给出 `file`、`line`、`symbol`、`shape`、`width`、`control`、`variant`、`site`、`siteHash` 和 `pairs`。`site` 是对应的调度行，`siteHash` 是该行去除两端空白后的 UTF-8 SHA-256。每个配对样本包含 `controlUs`、`variantUs`、`different`、`elements` 和 `maxAbs`。计时单位为微秒，差异单位为输出元素。详见[校验器](../lib/focus/trials.cjs)与[示例测试](../tests/focus.test.cjs)。
+
+在 GUI 的 `/focus 1` 或命令行的 `coder focus ask 1` 后指定实验调用点（如 `L120`）或完整形状。如果只匹配一个实验，Coder 会核对文件摘要，把对应实验和调用点附近最多 5 行源码摘录交给所选模型。请在连接外部模型前确认这些内容可以发送。没有唯一匹配时仍提供候选概览。
+
+整体采样占比与某一形状的微基准耗时变化不能直接相乘。要推断整机吞吐，还需要明确该形状在关键路径上的占比、并行重叠以及实际负载，并用端到端实验复核。
 
 原始 CUPTI 输入是配套采集器的文件组 `run.records`、`run.labels`、`run.cupti.json`。其他二进制采集器通常需要自己的转换器。`node lib/focus/capture.cjs run.records requests.jsonl SOURCE_DIR TAG` 可以为匹配的记录生成时间窗口元数据。记录布局和时钟处理见[读取器](../lib/focus/cupti.cjs)。旧的 `triad.focus/v1`、`triad.trials/v1` 与 `triad.cupti/v1` 数据格式仍可读取。
 

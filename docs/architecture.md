@@ -14,6 +14,14 @@ The language model suggests the next step. OpenCode owns the tool loop and persi
 
 The GUI implements a subset of [ACP v1](https://opencode.ai/docs/cli/acp/) over newline-delimited JSON-RPC. It uses `initialize`, `session/list`, `session/new`, `session/load`, `session/set_mode`, `session/set_config_option`, `session/prompt` and `session/cancel`. The OpenCode process performs reads and edits. The GUI renders text, tool status, diffs, approval requests, context use and plans. It does not display private reasoning streams. Switching from one interface to another works through saved sessions. Avoid simultaneous turns in the same session or concurrent writers to the same file.
 
+## Streaming a long conversation
+
+The first request returns the entire view. The GUI then sends its project generation and last applied revision with `delta: true`. [Bench](../lib/bench.cjs) retains the affected index and optional text offset for the last 256 revisions. It sends new text only when the old prefix is intact. A late tool completion or approval replaces the whole item at its original index. A new conversation invalidates previous cursors.
+
+[The browser](../web/stream.js) validates the base revision, item identities, append offsets and final length before applying any changes. It ignores stale responses and requests a snapshot if validation fails. A lagging client can apply several coalesced revisions in one step. Older clients and clients outside the retained range receive a complete snapshot.
+
+OpenCode reports [context compaction](https://opencode.ai/docs/cli/acp/) separately from assistant text. The GUI keeps these summaries out of replies and reports a failed summary or a tool-only turn. Opening a recovery draft starts a new read-only discussion without sending anything to the model.
+
 ## Where to start reading
 
 | Question | Source |

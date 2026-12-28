@@ -86,9 +86,10 @@
     let missed = 0
     while (!stopped) {
       try {
-        const next = await rpc('poll', { revision: session.revision })
+        const next = await rpc('poll', { revision: session.revision, delta: true })
+        if (next.root && update(next) === false) update(await rpc('state'))
+        if (missed > 3) showNotice()
         missed = 0
-        if (next.root) update(next)
         await new Promise((resolve) => setTimeout(resolve, next.busy ? 65 : 180))
       } catch {
         if (++missed > 3) {
@@ -295,41 +296,61 @@
       '</article>'
     )
   }
-  function messages(reset) {
+  function messages(reset, changes, follow, previous) {
     const list = $('messages'),
       scroller = $('conversation')
-    const bottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 115
     const newItems = session.items
     $('intro').hidden = Boolean(newItems.length || session.busy)
     if (!$('intro').hidden) welcome()
     if (reset) list.replaceChildren()
-    for (let idx = 0; idx < newItems.length; idx++) {
+    const partial = !reset && changes
+    for (let pos = 0; pos < (partial ? changes.length : newItems.length); pos++) {
+      const idx = partial ? changes[pos].index : pos
       const item = newItems[idx]
       let el = list.children[idx]
       if (!el) {
         el = document.createElement('div')
         list.append(el)
       }
-      const cache = JSON.stringify(item)
-      if (el.cache === cache) continue
+      const cache = partial ? null : JSON.stringify(item)
+      if (!partial && el.cache === cache) continue
+      if (partial && item.type === 'assistant' && changes[pos].append !== undefined) {
+        const body = el.querySelector('.bot .prose')
+        if (body) {
+          body.innerHTML = md(item.text)
+          el.cache = null
+          continue
+        }
+      }
       const wasOpen = el.querySelector('details')?.open
       el.innerHTML = drawItem(item)
       el.cache = cache
       if (wasOpen && el.querySelector('details')) el.querySelector('details').open = true
     }
     while (list.children.length > newItems.length) list.lastElementChild.remove()
-    $('pulse').hidden = !session.busy
-    $('pulse').innerHTML =
-      '<span class="spin"></span>' +
-      ({
-        loading: '恢复会话',
-        connecting: '准备上下文',
-        working: session.approval ? '等待确认' : '正在处理',
-        stopping: '正在停止',
-      }[session.busy] || '')
-    $('fail').hidden = !session.error
-    $('fail').innerHTML = hint(session.error, 'alert') + action('retry', '重新编辑问题', 'undo', 'text-btn')
-    if (bottom || reset || (newItems.at(-1)?.type === 'user' && session.busy))
+    if (!partial || previous.busy !== session.busy || !!previous.approval !== !!session.approval) {
+      $('pulse').hidden = !session.busy
+      $('pulse').innerHTML =
+        '<span class="spin"></span>' +
+        ({
+          loading: '恢复会话',
+          connecting: '准备上下文',
+          working: session.approval ? '等待确认' : '正在处理',
+          stopping: '正在停止',
+        }[session.busy] || '')
+    }
+    if (!partial || previous.error !== session.error) {
+      $('fail').hidden = !session.error
+      const canRetry = session.error && session.items.some((i) => i.type === 'user')
+      $('fail').innerHTML = session.error
+        ? hint(session.error, 'alert') +
+          (canRetry
+            ? action('retry', '重新编辑问题', 'undo', 'text-btn') +
+              action('retry-new', '带问题新聊', 'chat', 'text-btn')
+            : '')
+        : ''
+    }
+    if (follow || reset || (newItems.at(-1)?.type === 'user' && session.busy))
       scroller.scrollTop = scroller.scrollHeight
   }
   function approval() {
@@ -341,8 +362,9 @@
       out.request = null
       return
     }
-    if (out.request === req.id) return
-    out.request = req.id
+    const signature = req.id + '/' + req.count
+    if (out.request === signature) return
+    out.request = signature
     const execute = req.kind === 'execute'
     const preview = execute
       ? '<b>' +
@@ -374,9 +396,20 @@
       '</footer>'
     if (dialog.open && !editing) dialog.close()
   }
+  function showNotice() {
+    const warning = session.notice || settings.warning
+    $('notice').hidden = !warning
+    $('notice').textContent = warning || ''
+  }
   function update(next) {
     if (!next?.root || (session && next.revision < session.revision)) return
-    const prevBusy = session?.busy
+    const prev = session
+    const delta = next.from !== undefined ? next : null
+    if (delta) {
+      if (next.revision === prev?.revision) return
+      next = mergeDelta(prev, delta)
+      if (!next) return false
+    }
     const pane = $('conversation')
     const follow = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 115
     const reset = !session || next.generation !== generation || sessionId !== next.id
@@ -384,15 +417,20 @@
     sessionId = next.id
     generation = next.generation
     if (reset) holdIntro = ''
-    const warning = session.notice || settings.warning
-    $('notice').hidden = !warning
-    $('notice').textContent = warning || ''
-    sidebar()
-    approval()
-    messages(reset)
-    compose()
-    if (follow && next.approval) pane.scrollTop = pane.scrollHeight
-    if (prevBusy && !next.busy) {
+    const full = reset || !delta
+    if (full || prev.notice !== next.notice) showNotice()
+    if (full || delta.history || prev.agent !== next.agent || !next.id) sidebar()
+    if (full || prev.approval || next.approval) approval()
+    messages(reset, delta?.changes, follow, prev)
+    if (
+      full ||
+      prev.busy !== next.busy ||
+      prev.usage?.used !== next.usage?.used ||
+      prev.usage?.size !== next.usage?.size ||
+      prev.efforts.join() !== next.efforts.join()
+    )
+      compose()
+    if (prev?.busy && !next.busy) {
       refreshRepo().catch(fault)
       if (tab === 'files' && mode === 'build') files().catch(fault)
       if (
@@ -1635,9 +1673,22 @@
         note('已复制。')
         break
       }
-      case 'retry':
-        enter(session.items.findLast((x) => x.type === 'user')?.text || '')
+      case 'retry-new':
+      case 'retry': {
+        const question = session.items.findLast((x) => x.type === 'user')
+        if (!question || session.busy) break
+        if (($('prompt').value.trim() || refs.length) && !confirm('用上次的问题和引用替换当前草稿？')) break
+        if (d.act === 'retry-new') {
+          const next = await rpc('new')
+          if (next.generation !== generation || next.revision < session.revision) break
+          mode = 'discuss'
+          update(next)
+          hideMenu()
+        }
+        refs = [...(question.refs || [])]
+        enter(question.text)
         break
+      }
     }
   }
   document.addEventListener('click', (e) => {

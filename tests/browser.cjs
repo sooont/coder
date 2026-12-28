@@ -5,6 +5,106 @@ const fs = require('node:fs')
 const { chromium } = require(process.env.CODER_PLAYWRIGHT || 'playwright-core')
 const { fixture } = require('./fixture.cjs')
 
+function watchStream() {
+  const original = window.fetch
+  const probe = (window.streamProbe = { snapshots: 0, fault: false, rejected: 0, leaked: false })
+  window.fetch = async (...args) => {
+    const response = await original(...args)
+    if (args[0] === '/api/state') probe.snapshots++
+    if (args[0] === '/api/poll') {
+      const parse = response.json.bind(response)
+      response.json = async () => {
+        const data = await parse()
+        if (probe.fault && data.result?.changes?.length) {
+          probe.fault = false
+          probe.rejected++
+          data.result.from++
+          data.result.changes.at(-1).append = 'INVALID_DELTA'
+        }
+        return data
+      }
+    }
+    return response
+  }
+}
+
+async function checkStream(page, app) {
+  const b = app.bench
+  const tool = (id, text) =>
+    b.update({
+      sessionUpdate: text ? 'tool_call_update' : 'tool_call',
+      toolCallId: id,
+      name: 'read',
+      status: text ? 'completed' : 'in_progress',
+      content: text ? [{ type: 'content', content: { type: 'text', text } }] : [],
+    })
+  const say = (text) =>
+    b.update({
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'reply',
+      content: { type: 'text', text },
+    })
+  const ready = (text) =>
+    page.waitForFunction((s) => document.querySelector('#messages').textContent.includes(s), text)
+  const markup = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('#messages > div')].map((node) => {
+        const copy = node.cloneNode(true)
+        for (const detail of copy.querySelectorAll('details')) detail.removeAttribute('open')
+        return copy.innerHTML
+      })
+    )
+  b.add('user', '示例问题', 'example')
+  tool('a')
+  tool('b', '消息甲')
+  say('开始')
+  await ready('开始')
+  await page.locator('#messages details summary').first().click()
+  const snapshots = await page.evaluate(() => {
+    window.firstItem = document.querySelector('#messages').firstElementChild
+    return window.streamProbe.snapshots
+  })
+  tool('a', '迟到的结果')
+  tool('b', '消息乙')
+  say('追加')
+  await ready('追加')
+  const text = await page.locator('#messages').textContent()
+  assert.match(text, /迟到的结果/)
+  assert.match(text, /消息乙/)
+  assert.doesNotMatch(text, /消息甲/)
+  assert.equal(
+    await page
+      .locator('#messages details')
+      .first()
+      .evaluate((e) => e.open),
+    true
+  )
+  assert.ok(
+    await page.evaluate(() => document.querySelector('#messages').firstElementChild === window.firstItem)
+  )
+  assert.equal(await page.evaluate(() => window.streamProbe.snapshots), snapshots)
+  await page.evaluate(() => {
+    window.streamProbe.fault = true
+    const list = document.querySelector('#messages')
+    new MutationObserver(() => {
+      if (list.textContent.includes('INVALID_DELTA')) window.streamProbe.leaked = true
+    }).observe(list, { subtree: true, childList: true, characterData: true })
+  })
+  say('重新同步')
+  await ready('重新同步')
+  const status = await page.evaluate(() => window.streamProbe)
+  assert.equal(status.rejected, 1)
+  assert.equal(status.snapshots, snapshots + 1)
+  assert.equal(status.leaked, false)
+  say('正常继续')
+  await ready('正常继续')
+  const actual = await markup()
+  await page.reload()
+  await ready('正常继续')
+  assert.deepEqual(await markup(), actual)
+  console.log('late tools · equal-length updates · stale delta recovery · full DOM parity')
+}
+
 async function main() {
   const p = await fixture()
   const app = await require('../lib/server.cjs').start(p.root)
@@ -19,6 +119,7 @@ async function main() {
   try {
     browser = await chromium.launch({ channel: process.env.CODER_BROWSER || 'chrome', headless: true })
     page = await browser.newPage({ viewport: { width: 1396, height: 856 } })
+    await page.addInitScript(watchStream)
     page.setDefaultTimeout(12500)
     page.on('pageerror', (e) => errors.push(e.message))
     await page.goto(app.bootstrap)
@@ -115,6 +216,27 @@ async function main() {
     await click('#send.stop')
     await idle()
     await wait('#messages .message-note')
+    await click('#new-session')
+    await wait('.welcome')
+    await click('[data-tab=files]')
+    await click('.file-row[data-rel="sum.js"]')
+    await click('#line-1 button')
+    await click('[data-act=quote]')
+    p.actions.push('<conversation-checkpoint>private checkpoint</conversation-checkpoint>')
+    await submit('只核对这一行')
+    await idle()
+    await wait('[data-act=retry-new]')
+    assert.doesNotMatch(await el('#messages').textContent(), /private checkpoint/)
+    const beforeRetry = p.requests.filter((r) => !r.title).length
+    await click('[data-act=retry-new]')
+    await wait('.welcome')
+    await page.waitForFunction(() => document.querySelector('#prompt').value === '只核对这一行')
+    assert.match(await el('#refs').textContent(), /sum\.js:1/)
+    assert.equal(await el('#discuss').getAttribute('aria-pressed'), 'true')
+    assert.equal(p.requests.filter((r) => !r.title).length, beforeRetry)
+    assert.equal(app.bench.session, null)
+    console.log('checkpoint recovery · draft and references · no automatic resubmission')
+    await checkStream(page, app)
     await click('.sidebarBottom [data-act=settings]')
     await wait('#url')
     assert.equal(await el('#url').inputValue(), p.address)

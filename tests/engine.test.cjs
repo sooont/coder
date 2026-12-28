@@ -69,6 +69,15 @@ test(
       assert.ok(b.items.some((x) => x.text === 'Fixed.'))
       const list = await run(process.execPath, [cli, 'sessions'], opts)
       assert.ok(list.stdout.includes(id))
+      const { start } = require('../lib/server.cjs')
+      const app = await start(t.root, { session: id })
+      try {
+        assert.equal(app.bench.session.id, id)
+        assert.equal(app.bench.mode, 'discuss')
+        assert.ok(app.bench.items.some((x) => x.text === 'Fixed.'))
+      } finally {
+        app.close()
+      }
       const known = await b.refreshHistory()
       for (const verb of ['ask', 'review']) {
         t.actions.push('CLI verified')

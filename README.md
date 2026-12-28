@@ -32,6 +32,8 @@ coder sessions
 coder resume
 ```
 
+To reopen a conversation in the GUI, run `coder gui --session ID` in the same project. Replace `ID` with an entry from `coder sessions`. The window starts in Discuss mode. If the model runs out of steps or fails to summarize a long conversation, **带问题新聊** opens an unsent draft in a fresh discussion. Check the prompt and references before you send it.
+
 For an existing native engine and a project-local launch without installing global commands, use
 
 ```powershell

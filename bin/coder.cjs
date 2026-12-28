@@ -20,6 +20,7 @@ const usage = `
   coder [目录]                       打开终端，默认 Discuss
   coder gui [目录]                   打开图形工作台
   coder gui --last                   继续最近的项目
+  coder gui --session ses_…          直接打开本项目的指定会话
   coder setup                        图形化设置 API 地址、密钥和模型
   coder ask "问题"                    只读提问
   coder review "问题"                 只读审查，聚焦风险与测试
@@ -49,6 +50,13 @@ function parse(argv) {
     if (flags.has(args[i])) {
       opts[args[i].slice(2)] = true
       args.splice(i, 1)
+    } else if (args[i] === '--session' && ['gui', '_window'].includes(args[0])) {
+      check(
+        !opts.session && /^\w[\w-]{0,199}$/.test(args[i + 1] || ''),
+        '--session 需要一个有效的会话编号。可用 coder sessions 查看。'
+      )
+      opts.session = args[i + 1]
+      args.splice(i, 2)
     } else if (args[i] === '--project') {
       check(args[i + 1], '--project 缺少目录')
       opts.project = args[i + 1]
@@ -164,7 +172,7 @@ async function analyze(args, root) {
 async function windowServer(root, options) {
   const { start } = require('../lib/server.cjs')
   profile.remember(root)
-  const app = await start(root, { persistent: !!options['no-open'] })
+  const app = await start(root, { persistent: !!options['no-open'], session: options.session })
   process.once('SIGINT', app.close)
   process.once('SIGTERM', app.close)
   if (options['no-open']) {
@@ -184,22 +192,28 @@ async function windowServer(root, options) {
 }
 async function gui(root, options) {
   if (options['no-open'] || options.foreground) return windowServer(root, options)
-  const child = spawn(process.execPath, [__filename, '_window', root], {
+  const args = [__filename, '_window', root]
+  if (options.session) args.push('--session', options.session)
+  const child = spawn(process.execPath, args, {
     env: { ...process.env, CODER_SETUP: options.setup ? '1' : '' },
     detached: true,
     windowsHide: true,
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   })
   await new Promise((resolve, reject) => {
-    const fail = () => {
+    const fail = (message) => {
       clearTimeout(timer)
-      reject(new Error('窗口启动失败。运行 coder gui --no-open 查看本机入口。'))
+      reject(
+        new Error(
+          typeof message === 'string' ? message : '窗口启动失败。运行 coder gui --no-open 查看本机入口。'
+        )
+      )
     }
-    const timer = setTimeout(fail, 20000)
+    const timer = setTimeout(fail, options.session ? 150000 : 20000)
     child.once('error', fail)
     child.once('exit', fail)
     child.once('message', (msg) => {
-      if (!msg.ready) return fail()
+      if (!msg.ready) return fail(msg.error)
       child.off('exit', fail)
       clearTimeout(timer)
       child.unref()
@@ -215,7 +229,7 @@ async function main(argv) {
   if (cmd === 'help') return console.log(usage)
   if (cmd === 'sample') return require('../lib/sample.cjs').sample()
   if (cmd === 'focus') return analyze(args, root)
-  if (cmd === '_window') return windowServer(root, { setup: process.env.CODER_SETUP === '1' })
+  if (cmd === '_window') return windowServer(root, { ...opts, setup: process.env.CODER_SETUP === '1' })
   if (cmd === 'gui' || cmd === 'setup') return gui(root, { ...opts, setup: cmd === 'setup' })
   const c = profile.connection()
   if (cmd === 'doctor') {
@@ -269,7 +283,7 @@ async function main(argv) {
 if (require.main === module)
   main(process.argv.slice(2)).catch((e) => {
     if (process.send) {
-      process.send({ ready: false })
+      process.send({ ready: false, error: errorText(e) })
       process.disconnect()
     }
     console.error('Coder · ' + errorText(e))

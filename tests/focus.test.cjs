@@ -62,6 +62,7 @@ test('parallel hashing has the same manifest and notices an edit with the same l
   for (let i = 0; i < 370; i++) write(p, 'part-' + i + '.js', 'function v' + i + '(){return ' + i + '}\n')
   const sequential = core.list(p)
   assert.deepEqual(await core.parallelList(p), sequential)
+  assert.deepEqual(await core.parallelList(p, false, 1), sequential)
   write(p, 'part-157.js', 'function v157(){return 158}\n')
   assert.notEqual((await core.parallelList(p)).digest, sequential.digest)
 })
@@ -159,6 +160,33 @@ test('remote prefix excludes unrelated absolute paths and handles duplicate rela
   const ambiguous = rank.locator(await index.build(p, opts))
   assert.equal(ambiguous.match({ file: '/other/src/a.js', line: 2 }).fn, undefined)
 })
+test('V8 helpers without a source URL stay unattributed, even for a unique name', async () => {
+  const p = project('browser', {
+    'server.cjs': 'function json(x) { return JSON.stringify(x) }\n',
+    'web.js': 'function render(x) { return x + 1 }\n',
+    'cuda.cu': '__global__ void compute() {}\n',
+  })
+  const db = await index.build(p, opts)
+  const { rows } = prof.v8({
+    nodes: [
+      { id: 1, callFrame: { functionName: 'res.json', url: '', lineNumber: 8 }, hitCount: 40 },
+      { id: 2, callFrame: { functionName: 'render', url: 'web.js', lineNumber: 0 }, hitCount: 60 },
+    ],
+  })
+  const report = ev.analyze(db, null, [profile(rows)], opts)
+  assert.equal(report.reported, 100)
+  assert.equal(report.mapped, 60)
+  assert.equal(report.budgets[0].share, 60)
+  assert.deepEqual(
+    report.budgets[0].selected.map((x) => x.symbol),
+    ['render']
+  )
+  assert.match(report.unmatched[0].name, /V8.*json/)
+  assert.equal(report.unmatched[0].share, 40)
+  const loc = rank.locator(db)
+  assert.equal(loc.match({ kind: 'cuda', symbol: 'compute' }).fn.file, 'cuda.cu')
+  assert.equal(loc.match({ kind: 'cuda', symbol: 'json' }).fn, undefined)
+})
 test('unknown cost remains in the denominator, correct caller and sampled line are retained', async () => {
   const db = await build()
   const report = ev.analyze(db, null, [profile([hot(42), { symbol: 'unknown', weight: 40 }])], opts)
@@ -170,6 +198,24 @@ test('unknown cost remains in the denominator, correct caller and sampled line a
   assert.equal(b.selected[0].callers[0].symbol, 'begin')
   assert.equal(b.selected[0].anchors.find((a) => a.line === 2).kind, '采样行')
   assert.equal(b.selected[0].anchors[0].code, undefined)
+})
+test('a comparison checks both manifests and catches same-length edits to either one', async () => {
+  const p = project('verify target', { 'src/a.js': src })
+  const ref = project('verify reference', { 'src/a.js': src })
+  const report = ev.analyze(
+    await index.build(ref, opts),
+    await index.build(p, opts),
+    [profile([hot()])],
+    opts
+  )
+  cli.emit(core.reportDir(p), report)
+  const ok = await cli.verified(p)
+  assert.equal(ok.root, p)
+  write(ref, 'src/a.js', src.replace('indexOf', 'replace'))
+  await assert.rejects(cli.verified(p), /参考源码已变更/)
+  write(ref, 'src/a.js', src)
+  write(p, 'src/a.js', src.replace('indexOf', 'replace'))
+  await assert.rejects(cli.verified(p), /项目源码已变更/)
 })
 test('source drift is excluded, line shifts follow an identical body', async () => {
   const db = await build(),
@@ -444,6 +490,20 @@ test('experiments distinguish numerical drift, timing noise and reproducibility 
   attach(r, db, trial())
   assert.equal(r.budgets[0].share, 42)
   assert.match(decisions(r), /需决定数值容差/)
+  const f = r.budgets[0].selected[0]
+  f.trials.push({ ...f.trials[0], site: 3, shape: 'Q6_K 2048×8192' })
+  const one = cli.discussion(r, 1, '只讨论 L2 的调度')
+  assert.match(one, /L2 \| for\(const x of xs\)/)
+  assert.match(one, /关键路径.*未知/)
+  assert.doesNotMatch(one, /Q6_K/)
+  const other = cli.discussion(r, 1, '分析 Q6_K 2048 x 8192 的结果')
+  assert.match(other, /L3 \| return xs/)
+  assert.doesNotMatch(other, /x8 ·/)
+  for (const q of ['比较 L2 与 L3', '概述候选', '查 L23 的条件', '检查 ax8y']) {
+    const general = cli.discussion(r, 1, q)
+    assert.match(general, /x8 ·/)
+    assert.match(general, /Q6_K 2048×8192/)
+  }
   assert.equal(summarize({ ...c, pairs: [pair, pair, { ...pair, variantUs: 120 }] }).verdict, '先复核波动')
   assert.equal(summarize({ ...c, pairs: [pair, pair, pair] }).verdict, '可安排复测')
   assert.equal(summarize({ ...c, pairs: [{ ...pair, variantUs: 110 }] }).verdict, '保留对照')

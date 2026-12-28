@@ -14,6 +14,10 @@ Coder 把终端和图形工作台接在同一套 OpenCode 会话上。你可以�
 6. 结论明确后再切到 Build。预览差异，决定是否允许这次写入。运行测试会另外请求确认。只有看到真实的退出码和测试输出，才算完成验证。
 7. 在同一目录执行 `coder sessions`，用 `coder resume` 接着聊。图形端点左侧的会话标题可以打开终端里的历史记录。换界面之前先让上一轮执行结束。
 
+要直接打开某段讨论，复制 `coder sessions` 列出的编号，再运行 `coder gui --session 编号`。可以加 `--project 目录` 指定项目，窗口以只读模式打开。
+
+模型有时会在检索中用完步骤，或在长对话中压缩上下文失败。此时可以点 **带问题新聊**。原会话保留，上一个问题和本轮附带的引用进入新草稿，由你检查后发送。从历史恢复的消息可能已把引用展开为文本，请先确认内容仍然有效。
+
 ![脚本化测试模型请求纠正单行实现，OpenCode 等待确认](docs/review.png)
 
 ### 阅读预算怎样解释
@@ -52,6 +56,7 @@ node bin/coder.cjs gui D:\projects\example
 | --- | --- |
 | `coder` 或 `coder D:\projects\repo` | 打开 OpenCode 终端 |
 | `coder gui` 或 `coder gui --last` | 打开当前目录或最近项目 |
+| `coder gui --session ses_…` | 在图形端继续指定会话 |
 | `coder gui --no-open` | 在前台提供本机网页，私密链接仅供本机浏览器使用，Ctrl+C 关闭 |
 | `coder doctor` | 核对引擎、ACP 版本和当前项目的会话。自定义服务需另用 `ask` 实测 |
 | `coder setup` | 更换连接 |

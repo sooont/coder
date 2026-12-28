@@ -5,6 +5,7 @@ Start from a clean checkout with Node.js 22+ and Git. The application uses Commo
 ```powershell
 npm ci --ignore-scripts
 npm test
+npm run bench:stream
 ```
 
 The transport test is skipped unless `CODER_ENGINE` identifies a native OpenCode executable. The tested release is 2.6.7. To run the full suite with Chrome on Windows use
@@ -19,6 +20,8 @@ npm run test:ui
 Set `CODER_BROWSER=msedge` for Edge. `CODER_PLAYWRIGHT` can point to a separately installed playwright-core package. `CODER_SCREENSHOTS` opts in to browser test screenshots. Review them before sharing because a command preview can show absolute temporary paths.
 
 ## What a passing run establishes
+
+`npm run bench:stream` replays 64 text updates against four synthetic history sizes. It checks the reconstructed conversation against a full response after every update, including a late tool result in the middle of the list. The counts cover the UTF-8 JSON response body. Initial loading, HTTP headers, browser rendering and model inference are outside this measurement. Absolute byte counts vary with the checkout path.
 
 The integration fixture starts an isolated temporary project, an isolated profile and a loopback server that emits predetermined streaming Chat Completions. The agent process, ACP transport, permissions, file operations, Git and Node test runner are real. It uses no production credentials. The browser suite exercises user interactions including rejected edits, approved edits, shell approval, Git diff, undo, manual previews, static scans, session recovery and cancellation.
 
