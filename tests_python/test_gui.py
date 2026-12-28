@@ -1,0 +1,332 @@
+import threading
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QPlainTextEdit
+
+from coder import chat
+from coder.editing import Advice, Proposal, Selection
+from coder.gui.editor import Code
+from coder.gui.jobs import Jobs
+from coder.gui.style import setup
+from coder.gui.window import Window
+from coder.history import Turn
+from coder.remote import Remote, Site
+from coder.workspace import Entry, Page, Source
+
+K = Qt.Key
+M = Qt.KeyboardModifier
+
+
+@pytest.fixture
+def window(qtbot, qapp, project, profile):
+    setup(qapp)
+    w = Window(project)
+    w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    qtbot.addWidget(w)
+    w.show()
+    qtbot.waitUntil(lambda: w.explorer.page is not None, timeout=5000)
+    return w
+
+
+def make_draft(window):
+    sel = Selection(window.project.read("src/calc.py"), 1, 2)
+    window.explorer.display(sel.source, 1, 2)
+    window.open_draft(sel)
+    assert window.draft.editor is window.input
+    assert len([w for w in window.findChildren(QPlainTextEdit) if not w.isReadOnly()]) == 1
+    assert not any(d.isVisible() for d in window.findChildren(QDialog))
+    return window.draft
+
+
+def offer(draft):
+    old = draft.editor.raw().split("\n")[-1]
+    draft.snapshot = draft.editor.raw()
+    draft.window.transcript.begin(draft.snapshot, "fixture")
+    draft.display(
+        Advice(
+            "检查空输入。",
+            Proposal(2, 2, old, "    return 0 if not values else sum(values)/len(values)"),
+        )
+    )
+
+
+def test_navigation_no_model_call(window, qtbot):
+    window.fill("打开 src/calc.py:2")
+    window.submit()
+    qtbot.waitUntil(lambda: window.explorer.source is not None)
+    assert window.explorer.source.rel == "src/calc.py"
+    assert window.explorer.code.selected() == (2, 2)
+    assert window.explorer.tree.currentItem().text(0) == "calc.py"
+    assert window.explorer.nodes["src"].isExpanded()
+    assert not window.busy and not window.turns
+    window.explorer.attach()
+    assert window.context().label == "src/calc.py:2-2"
+    window.exclude()
+    assert not window.context().content
+
+
+def test_shortcuts_never_auto_write(qtbot, project, window):
+    path = project.path("src/calc.py")
+    raw = path.read_bytes()
+    d = make_draft(window)
+    old = d.editor.raw()
+    offer(d)
+    qtbot.keyClick(d.editor, K.Key_Tab)
+    assert "if not values" in d.editor.raw()
+    assert path.read_bytes() == raw
+    qtbot.keyClick(d.editor, K.Key_Z, M.ControlModifier)
+    assert d.editor.raw() == old
+    offer(d)
+    qtbot.keyClick(d.editor, K.Key_Escape)
+    assert not d.proposal and d.editor.raw() == old
+    assert path.read_bytes() == raw
+    qtbot.keyClick(d.editor, K.Key_Tab)
+    assert "\t" in d.editor.raw() and path.read_bytes() == raw
+    d.leave(clear=True)
+
+
+def test_accept_invalidated_by_edit(window):
+    d = make_draft(window)
+    offer(d)
+    d.editor.insertPlainText("# edit\n")
+    before = d.editor.raw()
+    d.apply()
+    assert d.editor.raw() == before and not d.proposal
+    d.leave(clear=True)
+
+
+def test_ctrl_enter_stale_reply_cancel(qtbot, window, monkeypatch):
+    gate, started = threading.Event(), threading.Event()
+
+    def slow(*args, **kwargs):
+        started.set()
+        gate.wait(2)
+        return Advice("stale", Proposal(1, 1, "before", "after"))
+
+    monkeypatch.setattr(chat, "advise", slow)
+    d = make_draft(window)
+    qtbot.keyClick(d.editor, K.Key_Return, M.ControlModifier)
+    qtbot.waitUntil(started.is_set)
+    d.editor.insertPlainText("# edited\n")
+    gate.set()
+    qtbot.wait(70)
+    assert not d.proposal and not d.editor.offer and not window.busy
+    assert "stale" not in window.transcript.messages[-1][1]
+    d.leave(clear=True)
+
+
+def test_ctrl_s_inline_confirmation(qtbot, project, window):
+    path = project.path("src/calc.py")
+    old = path.read_bytes()
+    d = make_draft(window)
+    cursor = d.editor.textCursor()
+    cursor.setPosition(0)
+    d.editor.setTextCursor(cursor)
+    d.editor.insertPlainText("# local\n")
+    qtbot.keyClick(d.editor, K.Key_S, M.ControlModifier)
+    assert d.previewed and "+# local" in window.transcript.messages[-1][1]
+    assert d.confirm.isVisible() and old == path.read_bytes()
+    d.editor.insertPlainText("# edited again\n")
+    d.write()
+    assert old == path.read_bytes() and not d.previewed
+    d.preview()
+    qtbot.mouseClick(d.confirm, Qt.MouseButton.LeftButton)
+    assert path.read_bytes().startswith(b"# local\r\n")
+    assert path.read_bytes().endswith(b"# untouched\r\n")
+    assert not d.active
+
+
+def test_remote_cannot_preview_write(qtbot, window, monkeypatch):
+    p = Remote(Site("lab", "demo", root="sample", drafts=True))
+    monkeypatch.setattr(p, "tree", lambda: Page(()))
+    window.set_project(p)
+    sel = Selection(Source("demo.py", "hello", p.origin), 1, 1)
+    window.open_draft(sel)
+    assert window.draft.save.isHidden()
+    window.draft.preview()
+    assert not window.draft.previewed
+    window.draft.leave(clear=True)
+
+
+def test_example_without_file_or_network(window, qtbot):
+    window.fill("print（ab)")
+    assert window.draft.proposal.after == "print(ab)"
+    qtbot.keyClick(window.input, K.Key_Tab)
+    assert window.input.raw() == "print(ab)" and not window.busy
+    qtbot.keyClick(window.input, K.Key_Z, M.ControlModifier)
+    assert window.input.raw() == "print（ab)"
+    qtbot.keyClick(window.input, K.Key_Escape)
+    assert not window.draft.proposal
+    assert not window.turns
+
+
+def test_input_selection_scope(window, qtbot, monkeypatch):
+    from PySide6.QtGui import QTextCursor
+
+    old = "# human\n遍历每个数\n# keep"
+    window.fill(old)
+    cursor = window.input.textCursor()
+    cursor.setPosition(len("# human\n"))
+    cursor.setPosition(len("# human\n遍历每个数"), QTextCursor.MoveMode.KeepAnchor)
+    window.input.setTextCursor(cursor)
+    prompts = []
+
+    def reply(p, messages, *a, **k):
+        prompts.append(messages[-1]["content"])
+        return "逐个访问\n```suggestion 1-1\nfor x in numbers:\n    print(x)\n```"
+
+    monkeypatch.setattr(chat.model, "complete", reply)
+    qtbot.keyClick(window.input, K.Key_Return, M.ControlModifier)
+    qtbot.waitUntil(lambda: not window.busy)
+    assert "# human" not in prompts[0] and "# keep" not in prompts[0]
+    assert not window.draft.history
+    qtbot.keyClick(window.input, K.Key_Tab)
+    assert window.input.raw() == "# human\nfor x in numbers:\n    print(x)\n# keep"
+    qtbot.keyClick(window.input, K.Key_Z, M.ControlModifier)
+    assert window.input.raw() == old
+
+
+def test_review_excludes_unsent_chat(window, qtbot, monkeypatch):
+    window.fill("private unsent thought")
+    d = make_draft(window)
+    prompts = []
+
+    def reply(profile, messages, *args, **kwargs):
+        prompts.append(messages[-1]["content"])
+        return "请先确认空输入的约定。"
+
+    monkeypatch.setattr(chat.model, "complete", reply)
+    d.request()
+    qtbot.waitUntil(lambda: not window.busy)
+    assert "private unsent thought" not in prompts[0]
+    assert "def average" in prompts[0]
+    window.attach_btn.click()
+    d.request()
+    qtbot.waitUntil(lambda: not window.busy)
+    assert "private unsent thought" in prompts[1]
+    window.attach_btn.click()
+    assert not d.question
+    d.leave()
+    assert window.input.raw() == "private unsent thought"
+
+
+def test_inert_chat_and_shared_history(window, qtbot, monkeypatch):
+    captured = []
+
+    def reply(profile, messages, mode, add, cancel):
+        captured.extend(messages)
+        add("结论")
+        return "结论\n\n```sh\nwrite hello\n```\n\n![x](file:///private)"
+
+    monkeypatch.setattr(chat.model, "complete", reply)
+    window.fill("这个代码库是做什么的")
+    qtbot.keyClick(window.input, K.Key_Return)
+    qtbot.waitUntil(lambda: bool(window.turns))
+    assert "README.md" in captured[-1]["content"]
+    assert "Small benchmark" not in captured[-1]["content"]
+    assert window.session and window.sessions.count() == 1
+    session = window.session
+    window.new_chat()
+    assert not window.turns
+    window.load_session(session)
+    assert len(window.turns) == 1
+    assert not (window.project.root / "hello").exists()
+
+
+def test_input_preedit_and_newline(window, qtbot):
+    window.fill("first")
+    qtbot.keyClick(window.input, K.Key_Return, M.ShiftModifier)
+    assert window.input.toPlainText() == "first\n" and not window.busy
+    window.input.preedit = True
+    qtbot.keyClick(window.input, K.Key_Return)
+    assert not window.busy
+
+
+def test_stale_job_is_ignored(window, qtbot):
+    seen = []
+    jobs = Jobs(window)
+    gate = threading.Event()
+
+    def original(*_):
+        gate.wait(2)
+        return "stale"
+
+    jobs.start("open", original, seen.append, seen.append)
+    jobs.start("open", lambda *_: "new", seen.append, seen.append)
+    gate.set()
+    qtbot.waitUntil(lambda: bool(seen))
+    qtbot.wait(40)
+    assert seen == ["new"]
+
+
+def test_remote_automatic_names_only_and_cancel(window, qtbot, monkeypatch):
+    p = Remote(Site("test", "fixture", root="bench", outline=("bench",)))
+    monkeypatch.setattr(p, "tree", lambda: Page((Entry("run.py", False), Entry("output.log", False))))
+    captured = []
+
+    def ask(project, profile, q, c, turns, mode, emit, cancel):
+        captured.append(c.content)
+        cancel.wait(1)
+        return Turn(q, "stale", "")
+
+    monkeypatch.setattr(chat, "ask", ask)
+    window.set_project(p)
+    window.fill("这个代码库是讲什么的")
+    window.submit()
+    qtbot.waitUntil(lambda: bool(captured))
+    assert "run.py" in captured[0] and "output.log" not in captured[0]
+    window.stop()
+    assert not window.busy and window.input.toPlainText() == "这个代码库是讲什么的"
+    assert not window.turns
+    assert not window.explorer.write_btn.isVisible()
+
+
+def test_source_question_locally_resolved(window, project):
+    window.path_source = project.root
+    window.fill("coder的代码存在哪里")
+    window.submit()
+    assert not window.busy and not window.notice_bar.isHidden()
+
+
+def test_code_gutter_handles_non_bmp_characters(qtbot):
+    editor = Code(writable=True)
+    qtbot.addWidget(editor)
+    editor.load("🍀\n第二行\nthird", "fn.py", 4)
+    assert editor.select(4, 5) and editor.selected() == (4, 5)
+    editor.replace_lines(5, 5, "中")
+    assert editor.toPlainText() == "🍀\n中\nthird"
+
+
+def test_choose_remote_inside_file_panel(window, qtbot, monkeypatch):
+    site = Site("二号机", "test", choose=True)
+    window.available = [site]
+    monkeypatch.setattr(Site, "projects", lambda self: ["project-a", "project-b"])
+    monkeypatch.setattr(Remote, "tree", lambda self: Page(()))
+    window.fill("打开二号机我们来改一个代码")
+    window.submit()
+    qtbot.waitUntil(lambda: window.explorer.results.count() == 2)
+    window.explorer.pick_result(window.explorer.results.item(1))
+    assert window.project.name == "project-b" and window.input.raw() == "我们来改一个代码"
+    assert not window.busy and not window.explorer.choosing
+    assert not window.findChildren(QDialog)
+
+
+def test_model_settings_are_inline(window):
+    window.fill("scratch")
+    window.configure_dialog()
+    assert window.settings_form.isVisible()
+    assert window.settings_form.base.text() == window.profile.base
+    window.escape()
+    assert window.settings_form is None and window.input.raw() == "scratch"
+
+
+def test_guard_prompt_does_not_send_or_consume_input(window):
+    source = window.project.read("src/calc.py")
+    window.explorer.display(source, 1, 1)
+    window.fill("上层接口已依赖这个函数名")
+    window.guard_selection()
+    assert not window.busy and not window.turns
+    assert window.input.raw() == "上层接口已依赖这个函数名"
+    assert not window.explorer.guards
+    assert window.notice_bar.isVisible()

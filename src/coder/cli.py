@@ -1,0 +1,339 @@
+"""Terminal entry points. Importing the CLI does not load Qt."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import re
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+from . import __version__, chat
+from .config import CoderError, require, save_settings, settings, source_root
+from .editing import Selection
+from .history import History
+from .intent import file_hint, navigate, source_question
+from .profiles import MODES, connection, existing_profile, save_custom
+from .remote import Remote, site_for, sites
+from .workspace import Local, Project
+
+
+def parser():
+    root = argparse.ArgumentParser(prog="coder", description="Coder · Python 原生代码工作台")
+    root.add_argument("--version", action="version", version=__version__)
+    subs = root.add_subparsers(dest="command")
+
+    def cmd(name, help, project=True, remote=True, modes=False):
+        p = subs.add_parser(name, help=help, description=help)
+        if project:
+            p.add_argument("-p", "--project", help="本机项目目录，默认当前目录")
+            if remote:
+                p.add_argument("--site", help="用户 remote.json 中的名称或别名")
+                p.add_argument("--folder", help="指定可选项目中的一个顶层目录")
+        if modes:
+            p.add_argument("--mode", choices=list(MODES), default="default")
+        return p
+
+    gui = cmd("gui", "启动原生桌面")
+    gui.add_argument("--last", action="store_true", help="恢复上次的本机目录")
+    gui.add_argument("--open", dest="open_file", metavar="PATH[:LINE]")
+    gui.add_argument("--session")
+    gui.add_argument("--source", action="store_true", help="打开 Coder 源码")
+    setup = cmd("setup", "配置模型，密钥仅通过隐藏输入读取", False)
+    setup.add_argument("--existing", action="store_true")
+    setup.add_argument("--url")
+    setup.add_argument("--model")
+    setup.add_argument("--context", type=int, default=8192)
+    setup.add_argument("--clear-key", action="store_true")
+    setup.add_argument("--outline", action="store_true", help="为这个模型开启默认项目目录摘要")
+    setup.add_argument(
+        "--structured", action="store_true", default=None, help="单行补齐使用 JSON Schema"
+    )
+    doctor = cmd("doctor", "检查连接和资源", False)
+    doctor.add_argument("--probe", action="store_true", help="实际发一条短问题")
+    cmd("source", "显示已注册的源码路径", False)
+    cmd("sites", "列出可用的只读远程连接", False)
+    cmd("sessions", "列出当前项目和模型的会话")
+    ls = cmd("ls", "列出项目文件或可选远程目录")
+    ls.add_argument("path", nargs="?", default="")
+    find = cmd("find", "在当前项目按相对路径查找文件")
+    find.add_argument("query")
+    focus = cmd("focus", "筛选 0.1% 和 1% 阅读范围", remote=False)
+    focus.add_argument("--profile", type=Path, help="JSON 或 CSV 行采样")
+    focus.add_argument("--stored", action="store_true", help="读取旧版实测报告并校验入选文件")
+    focus.add_argument("--json", action="store_true")
+    for name, help in [("ask", "讨论具体问题"), ("chat", "连续对话")]:
+        p = cmd(name, help, modes=True)
+        if name == "ask":
+            p.add_argument("question", nargs="+")
+        else:
+            p.add_argument("--last", action="store_true", help="打开最近的本机项目")
+        p.add_argument("--session", default="")
+        group = p.add_mutually_exclusive_group()
+        group.add_argument("--ref", help="明确引用 path:first-last")
+        group.add_argument("--outline", action="store_true", help="仅附项目名和过滤后的根目录")
+        group.add_argument("--plain", action="store_true", help="只发送问题和本会话历史")
+    write = cmd("write", "在桌面编辑指定选区")
+    write.add_argument("selection", metavar="PATH:FIRST-LAST")
+    suggest = cmd("suggest", "只显示一条建议，不写文件", modes=True)
+    completion = cmd("complete", "补齐聊天草稿，不关联文件", modes=True)
+    completion.add_argument("text", nargs="+")
+    suggest.add_argument("selection", metavar="PATH:FIRST-LAST")
+    suggest.add_argument("question", nargs="*")
+    return root
+
+
+def selection(project: Project, arg: str) -> Selection:
+    match = re.fullmatch(r"(.+):(\d{1,8})(?:-(\d{1,8}))?", arg)
+    require(match, "请提供相对路径和起止行，例如 src/main.py:8-12。")
+    return Selection(project.read(match[1]), int(match[2]), int(match[3] or match[2]))
+
+
+def get_project(args) -> Project:
+    if getattr(args, "source", False):
+        root = source_root()
+        require(root, "没有注册开发目录，请用 CODER_SOURCE 指定。")
+        return Local(root)
+    if getattr(args, "site", None):
+        require(not args.project, "请只指定一个项目。")
+        return Remote(site_for(args.site), args.folder or "")
+    require(not getattr(args, "folder", None), "--folder 需要配合 --site。")
+    path = args.project
+    if not path and getattr(args, "last", False):
+        path = settings(True).get("last")
+        if not path or not Path(path).is_dir():
+            path = source_root() or Path.home()
+    return Local(path or Path.cwd())
+
+
+def _context(args, project, profile, question):
+    if args.ref:
+        sel = selection(project, args.ref)
+        return chat.reference(sel.source, sel.first, sel.last)
+    if args.plain:
+        return chat.Context()
+    if args.outline:
+        return chat.outline(project, project.tree())
+    if not chat.automatic(project, profile):
+        return chat.Context()
+    if isinstance(project, Local) and profile.trusted_local:
+        hint = file_hint(question)
+        if hint:
+            located = project.locate(hint.path)
+            if len(located.paths) > 1:
+                print(
+                    "同名文件，请用 --ref 指定范围\n" + "\n".join(located.paths[:12]), file=sys.stderr
+                )
+            elif located.paths and not located.folder:
+                src = project.read(located.paths[0])
+                first = max(1, hint.first - 8)
+                last = min(len(src.lines), max(hint.last + 16, 30 if not hint.first else 0))
+                return chat.reference(src, first, last)
+        if chat.OVERVIEW.search(question):
+            return chat.local_overview(project, project.tree())
+    return chat.outline(project, project.tree())
+
+
+def _discussion(args, project, profile, history):
+    session = args.session
+    while True:
+        if args.command == "chat":
+            try:
+                q = input(f"{project.label} › ").strip()
+            except EOFError:
+                return
+            if q in ("/exit", "/quit"):
+                return
+            if not q:
+                continue
+            if q == "/new":
+                session = ""
+                continue
+            if q == "/source":
+                print(source_root() or "请配置 CODER_SOURCE")
+                continue
+            if q.startswith("/ref "):
+                args.ref = q[5:].strip()
+                print("下一轮引用", args.ref)
+                continue
+            nav = navigate(q, sites())
+            if nav:
+                print("可切换到 " + "、".join(x.name for x in nav.choices))
+                chosen = input("输入连接名称，直接回车保留原话讨论 › ").strip()
+                if site := next((s for s in nav.choices if chosen == s.name), None):
+                    folder = ""
+                    if site.choose:
+                        names = site.projects()
+                        print("\n".join(names))
+                        folder = input("项目目录 › ").strip()
+                        require(folder in names, "请选择列出的项目。")
+                    project, session, args.ref = Remote(site, folder), "", None
+                    if nav.remainder:
+                        print("待讨论", nav.remainder)
+                    continue
+        else:
+            q = " ".join(args.question)
+        if not args.plain and source_question(q) == "location" and source_root():
+            print(source_root())
+        else:
+            context = _context(args, project, profile, q)
+            turns = history.load(project.origin, profile.binding, session)
+            if context.label:
+                print(f"本轮资料 · {context.label}", file=sys.stderr)
+            turn = chat.ask(
+                project,
+                profile,
+                q,
+                context,
+                turns,
+                args.mode,
+                on_chunk=lambda s: print(s, end="", flush=True),
+            )
+            print()
+            session = history.add(project.origin, profile.binding, session, turn)
+            print(f"会话 {session}", file=sys.stderr)
+        if args.command == "ask":
+            return
+        args.ref = None
+
+
+def _focus(project, args):
+    from .focus import scan, stored
+
+    require(not (args.stored and args.profile), "请选择历史报告或新采样。")
+    report = stored(project) if args.stored else scan(project, args.profile)
+    require(report, "没有找到历史报告。")
+    if args.json:
+        print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
+        return
+    print(
+        f"{report.metric} · {report.files:,} 文件 · {report.lines:,} 行 · {report.definitions:,} 函数"
+    )
+    print(report.warning)
+    if report.mapped is not None:
+        print(f"映射到函数的采样权重 {report.mapped:.2f}%")
+    for b in report.budgets:
+        print(f"\n{b.percent:g}% · {b.used:,}/{b.maximum:,} 行 · {len(b.items)} 个完整函数")
+        if not b.items:
+            print("当前范围不能容纳完整候选函数，或没有匹配的证据。")
+        for hit in b.items[:20]:
+            share = f"{hit.share:.2f}% " if hit.share is not None else ""
+            print(f"  {share}{hit.symbol} · {hit.ref} · {hit.reason}")
+
+
+def run(args):
+    cmd = args.command
+    if cmd == "setup":
+        if args.existing:
+            p = existing_profile()
+            save_settings(kind="existing")
+        else:
+            url = args.url or input("模型 API 地址 › ")
+            name = args.model or input("模型 ID › ")
+            key = "" if args.clear_key else getpass.getpass("API Key（可留空）› ")
+            p = save_custom(
+                url,
+                name,
+                args.context,
+                key,
+                args.clear_key,
+                outline=args.outline,
+                structured=args.structured,
+            )
+        print("已保存", p.name)
+        return
+    if cmd == "source":
+        root = source_root()
+        require(root, "请用 CODER_SOURCE 指定 Coder 开发目录。")
+        print(root)
+        return
+    if cmd == "sites":
+        for site in sites():
+            print(site.name, "选择目录" if site.choose else site.project or "固定目录", "只读")
+        return
+    if cmd == "doctor":
+        from .config import asset
+        from .model import complete, online
+
+        p = connection()
+        print(f"Coder Python {__version__} · {sys.version.split()[0]}")
+        from .accelerator import library
+
+        print("热点分析", "Python + C + C++" if library() else "Python + Tree-sitter")
+        print(
+            "SSH 只读助手", "可用" if asset("reader.py").is_file() else "缺失", "· 连接", len(sites())
+        )
+        require(p, "请先运行 coder setup。")
+        print(f"{p.name} · {p.model} · {p.context:,} 上下文")
+        if p.health:
+            print("本机推理服务", "在线" if online(p) else "未就绪")
+        if args.probe:
+            print(complete(p, [{"role": "user", "content": "仅回复 OK"}]))
+        return
+    if cmd == "ls" and args.site and not args.folder and site_for(args.site).choose:
+        print("\n".join(site_for(args.site).projects()))
+        return
+    if cmd in ("gui", "write"):
+        from .gui import launch
+
+        return launch(args)
+    project = get_project(args)
+    if cmd == "ls":
+        page = project.tree(args.path)
+        for e in page.items:
+            print(e.rel + ("/" if e.folder else ""))
+        if page.more:
+            print("还有更多文件，请用 find 搜索。", file=sys.stderr)
+        return
+    if cmd == "find":
+        print("\n".join(project.find(args.query)))
+        return
+    if cmd == "focus":
+        return _focus(project, args)
+    if cmd == "complete":
+        from .completion import complete_input, local_hint
+
+        text = " ".join(args.text)
+        if hint := local_hint(text):
+            print(f"本机标点补齐 · {hint.span}\n{hint.after}")
+            return
+    profile = connection()
+    require(profile, "请在桌面版模型设置中配置连接，或运行 coder setup。")
+    if cmd in ("suggest", "complete"):
+        if cmd == "suggest":
+            sel = selection(project, args.selection)
+            advice = chat.advise(project, profile, sel, sel.text, " ".join(args.question), args.mode)
+        else:
+            advice = complete_input(project, profile, text, chat.Context(), [], args.mode)
+        print(advice.note)
+        if advice.warning:
+            print(advice.warning)
+        if change := advice.proposal:
+            print(f"{change.span} 建议\n{change.after}")
+        return
+    history = History()
+    if cmd == "sessions":
+        for s in history.sessions(project.origin, profile.binding):
+            print(s.id, s.title)
+        return
+    return _discussion(args, project, profile, history)
+
+
+def main(argv=None):
+    p = parser()
+    args = p.parse_args(argv)
+    if not args.command:
+        if not sys.stdin or not sys.stdin.isatty():
+            p.print_help()
+            return 0
+        args = p.parse_args(["chat"])
+    try:
+        return run(args) or 0
+    except (CoderError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("已停止。", file=sys.stderr)
+        return 130

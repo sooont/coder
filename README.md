@@ -1,6 +1,43 @@
 # Coder
 
-[中文指南](README.zh-CN.md) · [Architecture](docs/architecture.md) · [Profile formats](docs/profiles.md) · [Testing](CONTRIBUTING.md)
+[中文指南](README.zh-CN.md) · [Native desktop and CLI](docs/python.md) · [Profile formats](docs/profiles.md) · [Contributing](CONTRIBUTING.md)
+
+**Coder 0.7** is a native Python workbench for developers who maintain their own code. Start with a half-written expression or a few lines of pseudocode. Keep the algorithm, interfaces and trade-offs in your hands. Ask for one small improvement and the reason it matters.
+
+![One-line review in the native desktop with a local test fixture](docs/native-review.png)
+
+In this example the developer wants to preserve a streaming iterator. The suggestion handles the final partial batch and leaves the rest of the function alone.
+
+## Start the native desktop
+
+From a checkout with Python 3.11+ in an isolated environment, run
+
+```sh
+python -m pip install -e ".[native]"
+python -m coder.build_native
+python -m coder gui --project .
+```
+
+On Windows, `.\Install-Python.ps1` creates its own environment and shortcuts. With an existing Coder installation, use `coder-py` for the native CLI. To skip the optional C17/C++17 accelerators, install `-e .` and skip the build step. The desktop uses Qt Widgets. The native CLI and desktop share Python services and require no browser or Node.js runtime.
+
+1. In model settings, enter a Chat Completions base URL, model ID and optional key. Use `python -m coder doctor --probe` for a short live check.
+2. Write directly in chat. Press **Ctrl+Enter** to complete an idea. Select lines to restrict the request. **Tab** accepts into the same input, **Esc** dismisses, **Ctrl+Z** undoes.
+3. To edit a file, select lines in the right pane and click **我来写**. **Ctrl+S** previews a diff in chat. Only the confirmation button writes the selected range on the local machine. SSH projects remain read-only.
+4. Use the lock icon to protect a selection and optionally attach a maintenance note. This guard applies to saves and undo in this native installation. Other applications retain their own file permissions.
+
+For a first command-line session try
+
+```sh
+python -m coder complete "print（ab)"
+python -m coder ask --outline "Where should I start reading?"
+python -m coder focus --project .
+```
+
+The 0.1% and 1% views bound the number of source lines to review. Supply samples to measure the share of observed work covered by those lines. A static scan only suggests where to investigate. See [native setup, configuration and sample formats](docs/python.md).
+
+## Classic OpenCode workbench
+
+The following sections cover the earlier JavaScript and OpenCode client. It retains its own launcher, sessions and optional Build workflow.
 
 Coder is a local coding workbench for engineers who want to decide **where to spend their own review time**. Bring a Chat Completions endpoint, open a repository and move between a terminal and a desktop-style window. Use measured samples to narrow the review to a small set of whole functions, discuss the evidence and approve edits and test runs.
 
@@ -10,7 +47,7 @@ Coder is a local coding workbench for engineers who want to decide **where to sp
 
 The screenshot comes from the isolated integration test. A scripted model requests the edit. OpenCode generates the file operation and waits for confirmation.
 
-## Windows quick start
+## Classic Windows quick start
 
 Use Node.js 22 or newer with npm, Git and a browser. Windows x64 is the tested installation target. In a new PowerShell window at the extracted source directory run
 

@@ -1,6 +1,34 @@
 # Coder 中文指南
 
-[English](README.md) · [实现与数据流](docs/architecture.md) · [采样格式](docs/profiles.md) · [验证和贡献](CONTRIBUTING.md)
+[English](README.md) · [原生版使用说明](docs/python.md) · [采样格式](docs/profiles.md) · [验证和贡献](CONTRIBUTING.md)
+
+## 0.7 原生版
+
+**你决定怎么写，Coder 帮你补漏。** 保留熟悉的算法、接口和命名，从一句意图、一段伪代码或一个关键选区开始。每次只讨论值得改的一处，先核对反例，再决定是否采纳。
+
+![在同一个聊天框核对分批迭代器的最后一行](docs/native-review.png)
+
+上图用独立示例演示一个边界问题。输入数量刚好整除时，迭代器会额外交出空列表。只需要检查最后一行，已有的流式处理逻辑可以保留。
+
+Windows 下在仓库目录运行 `.\Install-Python.ps1`，然后打开桌面上的 **Coder Python**。也可以在独立 Python 3.11+ 环境中运行下面三条命令。
+
+```sh
+python -m pip install -e ".[native]"
+python -m coder.build_native
+python -m coder gui --project .
+```
+
+在模型设置里填写兼容 Chat Completions 的 URL、模型 ID 和密钥。桌面与命令行共用 Python 后端。C、C++ 只加速本地分析，可以单独关闭。
+
+- 直接在聊天框输入 `print（ab)`，按 **Tab** 接受标点修正。写自然语言或伪代码后，按 **Ctrl+Enter** 请求补齐。**Esc** 忽略，**Ctrl+Z** 撤销。
+- 在右侧选几行，点「我来写」，回到同一个聊天框打磨。**Ctrl+S** 只预览，确认后才写入。锁图标可以保护选区、留下维护理由。
+- 从 0.1% 或 1% 的阅读范围开始筛选热点。可带行号采样衡量覆盖的工作量，静态评分只用于确定排查顺序。
+
+[完整使用说明](docs/python.md)包括 CLI、只读 SSH、模型设置和实测采样。
+
+## 经典版 OpenCode
+
+以下章节保留经典版操作说明。经典版拥有独立的会话和启动器。
 
 Coder 把终端和图形工作台接在同一套 OpenCode 会话上。你可以先用性能采样缩小阅读范围，点开具体行，再和模型讨论是否值得改。默认从只读讨论开始。
 
