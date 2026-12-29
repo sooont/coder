@@ -162,6 +162,34 @@ def test_ordinary_mention_can_start_an_edit_without_slash_syntax(session):
     assert "average(values)" in session.project.read("src/calc.py").text
 
 
+@pytest.mark.parametrize("command", ["exec", "ask"])
+def test_one_shot_rename_has_no_unusable_apply_prompt(project, profile, command, capsys):
+    args = cli.parser().parse_args([command, "把 @src/calc.py:1-2 里的 values 改成 xs"])
+    once = Conversation(args, project, profile)
+    once.ui.interactive = True
+    once.run()
+    output = capsys.readouterr()
+    assert output.out.startswith("--- a/src/calc.py\n+++ b/src/calc.py\n")
+    assert "+def average(xs)" in output.out and "/apply" not in output.out + output.err
+    assert not once.pending and "average(values)" in project.read("src/calc.py").text
+
+
+def test_explicit_reference_survives_resume_at_startup(session, monkeypatch):
+    session.ask("print（ab)")
+    args = cli.parser().parse_args(["resume", "--last", "--ref", "src/calc.py:2"])
+    restored = Conversation(args, session.project, session.profile)
+    seen = []
+
+    def ask(_project, _profile, q, context, history, *args, **kwargs):
+        seen.append((context.label, history[-1].answer))
+        return Turn(q, "ok", context.label)
+
+    monkeypatch.setattr(chat, "ask", ask)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("读这一行\n不用读了\n/exit\n"))
+    restored.run()
+    assert seen == [("src/calc.py:2-2", "print(ab)"), ("", "ok")]
+
+
 def test_new_resume_last_and_reject_different_project(session, profile, tmp_path):
     session.ask("print（ab)")
     target = session.session

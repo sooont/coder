@@ -173,6 +173,27 @@ def test_check_retries_connect_failure_once_and_keeps_one_paragraph():
     assert len(attempts) == 2 and release.notes == "First command"
 
 
+def test_progress_only_for_interactive_terminal(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", output)
+    monkeypatch.setattr(output, "isatty", lambda: True)
+
+    def fake_download(release, progress=None):
+        if progress:
+            progress(45)
+            progress(100)
+        return release.name
+
+    monkeypatch.setattr(updates, "download", fake_download)
+    release = updates.parse_release(metadata())
+    assert updates.download_cli(release) == release.name
+    assert "45%" in output.getvalue() and output.getvalue().endswith("100%\n")
+    redirected = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", redirected)
+    assert updates.download_cli(release) == release.name
+    assert not redirected.getvalue()
+
+
 def test_standalone_updates_its_own_file_and_keeps_siblings(monkeypatch, tmp_path):
     target = tmp_path / "coder"
     target.write_bytes(b"old")

@@ -138,10 +138,12 @@ class Terminal:
 
         def status():
             s = ui.session
-            label = f"草稿 {s.pending.selection.label} · Ctrl+S 预览" if s.pending else ui.scope
-            return FormattedText(
-                [("class:quiet", clean(f"  {s.model}  ·  {label}    / 命令   @ 文件   Alt+Enter 换行"))]
+            label = (
+                f"草稿 {s.pending.selection.label} · Ctrl+S 预览   /undo 撤回   /discard 放弃"
+                if s.pending
+                else f"{ui.scope}    / 命令   @ 文件   Alt+Enter 换行"
             )
+            return FormattedText([("class:quiet", clean(f"  {s.model}  ·  {label}"))])
 
         self.editor = PromptSession(
             message=FormattedText([("class:accent", "› ")]),

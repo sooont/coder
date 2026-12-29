@@ -328,6 +328,24 @@ def install(release: Release, path: Path, *, reopen=False) -> str:
     return "已启动系统安装程序。"
 
 
+def download_cli(release):
+    if not sys.stderr or not sys.stderr.isatty():
+        return download(release)
+
+    def progress(percent):
+        print(
+            f"\r  · 正在下载 Coder {release.version}  {percent:3d}%",
+            end="",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    try:
+        return download(release, progress=progress)
+    finally:
+        print(file=sys.stderr)
+
+
 def update_cli(args):
     release = check()
     print(release.summary)
@@ -337,7 +355,7 @@ def update_cli(args):
         not sys.stdin.isatty() or input("下载并更新？ [y/N] ").strip().lower() not in {"y", "yes", "是"}
     ):
         return
-    path = download(release)
+    path = download_cli(release)
     if args.download:
         print(f"SHA-256 核对通过 · {path}")
         return

@@ -48,7 +48,7 @@ The updater reads `sooont/coder` release metadata and downloads from GitHub over
 
 ## Python package
 
-Python 3.11+ is required. Create and activate a virtual environment. For the wheel, download it from the same release and run `python -m pip install ./coder_workbench-0.11.0-py3-none-any.whl`. This installs the terminal dependencies. To include the native desktop, use `python -m pip install "./coder_workbench-0.11.0-py3-none-any.whl[desktop]"`.
+Python 3.11+ is required. Create and activate a virtual environment. For the wheel, download it from the same release and run `python -m pip install ./coder_workbench-0.11.1-py3-none-any.whl`. This installs the terminal dependencies. To include the native desktop, use `python -m pip install "./coder_workbench-0.11.1-py3-none-any.whl[desktop]"`.
 
 For source development, start at the repository root.
 

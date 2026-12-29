@@ -95,7 +95,7 @@ class Conversation:
             return "仓库只读"
         return "仅目录" if chat.automatic(self.project, self.profile) else "仅对话"
 
-    def resume(self, target):
+    def resume(self, target, *, initial=False):
         self.no_draft()
         require(self.profile, "请先连接模型。")
         items = self.history.sessions(self.project.origin, self.binding)
@@ -114,7 +114,8 @@ class Conversation:
             target = items[int(target) - 1].id
         turns = self.history.load(self.project.origin, self.binding, target)
         self.session = target
-        self.args.ref = None
+        if not initial:
+            self.args.ref = None
         for t in turns[-3:]:
             self.ui.output(f"\n› {t.question}\n\n{t.answer}\n")
         self.ui.progress(f"已恢复会话 {target} · 草稿仅在原会话窗口中保留")
@@ -154,8 +155,11 @@ class Conversation:
         if draft == sel.text:
             self.drafts.clear()
             return "已恢复原文。"
+        diff = preview.diff()
+        if self.args.command in {"exec", "ask"}:
+            return diff.rstrip("\n")
         self.drafts = [*self.drafts[-15:], (preview, advice.renamed)]
-        return f"草稿 · {sel.label}\n{preview.diff()}"
+        return f"草稿未写入 · {sel.label}\n{diff}"
 
     def edit(self, sel, question, *, original=""):
         require(isinstance(self.project, Local), "远程只读。")
@@ -185,8 +189,6 @@ class Conversation:
     def store(self, turn):
         if self.profile:
             self.session = self.history.add(self.project.origin, self.binding, self.session, turn)
-        if self.pending:
-            self.ui.progress("草稿未写入 · /apply 确认 · /undo 撤回 · /discard 放弃")
 
     def command(self, q):
         name, _, arg = q.partition(" ")
@@ -258,13 +260,13 @@ class Conversation:
         return True
 
     def upgrade(self, arg):
-        from .updates import check, download, install
+        from .updates import check, download_cli, install
 
         self.ui.progress("正在检查 Coder 正式版…")
         available = check()
         self.ui.output(available.summary)
         if available.available and not arg and self.ui.confirm("下载并更新？"):
-            path = download(available)
+            path = download_cli(available)
             self.ui.output(install(available, path))
             return not available.name.endswith(".exe") and not available.name.startswith("Coder-CLI-")
         return True
@@ -385,7 +387,8 @@ class Conversation:
         self.ui.start()
         if a.command == "resume" or a.session:
             self.resume(
-                "last" if getattr(a, "latest", False) else (a.session or getattr(a, "thread", ""))
+                "last" if getattr(a, "latest", False) else (a.session or getattr(a, "thread", "")),
+                initial=True,
             )
         first = " ".join(getattr(a, "question", []))
         while True:
