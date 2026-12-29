@@ -4,8 +4,28 @@ from dataclasses import replace
 import pytest
 
 from coder import chat, model
-from coder.completion import local_hint, normalize_scratch
-from coder.editing import Selection, parse_advice, structured_tip
+from coder.completion import complete_input, local_hint, normalize_scratch
+from coder.editing import Selection, local_rename, parse_advice, structured_tip
+
+
+@pytest.mark.parametrize(
+    "prompt, reply, expected",
+    [
+        ("只要结果", "返回 [0]。", "[0]"),
+        ("传入空值呢？仅返回答案", "返回值是 None。", "None"),
+        ("给 False。只输出结果", "结果为 False", "False"),
+        ("只要返回值", "传入 [1, 0] 返回 [1, 0]", "[1, 0]"),
+        ("只给结果", '输出：{"a": [1, "返回值。"]}。', '{"a": [1, "返回值。"]}'),
+        ("只要结果", "返回 0，因为它被保留了。", "返回 0，因为它被保留了。"),
+        ("不要只给结果", "返回 0。", "返回 0。"),
+        ("不只要结果", "返回 0。", "返回 0。"),
+        ("只要结果和解释", "返回 0。", "返回 0。"),
+        ("只要结果", "返回 f(1)。", "返回 f(1)。"),
+        ("只要结果", "返回 '。'。", "'。'"),
+    ],
+)
+def test_bare_literal_only_when_requested(prompt, reply, expected):
+    assert chat.direct_result(prompt, reply) == expected
 
 
 @pytest.mark.parametrize(
@@ -78,6 +98,49 @@ def test_do_not_promote_rejected_advice(project, profile, monkeypatch):
     assert not advice.proposal and "放弃" in advice.note
 
 
+def test_local_rename_needs_no_model_and_preserves_other_text(project):
+    path = project.path("src/calc.py")
+    source = 'pending = 1\n"""note\npending\n"""\nprint("pending", pending, pending_total, pending)  # pending\n'
+    path.write_text(source, encoding="utf8")
+    sel = Selection(project.read("src/calc.py"), 3, 5)
+    tip = chat.advise(project, None, sel, sel.text, "把 pending 改成 remaining")
+    assert tip.proposal.span == "L5"
+    assert tip.proposal.after == 'print("pending", remaining, pending_total, remaining)  # pending'
+    assert path.read_text(encoding="utf8") == source
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["别把 values 改成 xs", "把values改成xs，顺便改算法", "把values改成xs别动参数", "values -> class"],
+)
+def test_local_rename_does_not_guess_when_instructions_differ(project, question):
+    sel = Selection(project.read("src/calc.py"), 1, 2)
+    assert local_rename(sel, sel.text, question) is None
+
+
+def test_rename_respects_multiline_string_opened_in_unsaved_draft(project):
+    sel = Selection(project.read("src/calc.py"), 1, 2)
+    draft = 'title = """note\nitems\n"""\nprint(items)\nprint(items)'
+    tip = chat.advise(project, None, sel, draft, "items -> values", target=(2, 4))
+    assert tip.proposal.span == "L4"
+    assert tip.proposal.apply(draft, 1) == draft.replace("print(items)", "print(values)", 1)
+
+
+def test_only_highlighted_draft_lines_reach_model(project, profile, monkeypatch):
+    sel = Selection(project.read("src/calc.py"), 1, 2)
+    draft = "# private\nx = 1\n# private"
+
+    def reply(p, messages, mode, *, cancel, schema):
+        assert "2 | x = 1" in messages[1]["content"] and "private" not in messages[1]["content"]
+        return json.dumps(
+            {"decision": "edit", "note": "仅改一行", "first": 1, "last": 2, "replacement": "x = 2"}
+        )
+
+    monkeypatch.setattr(model, "complete", reply)
+    tip = chat.advise(project, replace(profile, structured=True), sel, draft, "改为二", target=(2, 2))
+    assert not tip.proposal and tip.warning
+
+
 def test_structured_review_preserves_decision_and_scope(project, profile, monkeypatch):
     sel = Selection(project.read("src/calc.py"), 1, 2)
     body = {
@@ -130,6 +193,40 @@ def test_structured_scratch_never_infers_a_multiline_target():
     body = json.dumps({"note": "保留", "replacement": "new"})
     assert not structured_tip(body, "line one\nline two").proposal
     assert not structured_tip(body, "original", 1).proposal
+
+
+@pytest.mark.parametrize("override", [{}, {"decision": "keep"}, {"first": 3, "last": 3}])
+def test_multiline_scratch_single_request(project, profile, monkeypatch, override):
+    draft = "def timeout(cfg):\n    没写 timeout 才用 30，0 照用"
+    replacement = '    return cfg.get("timeout", 30)'
+    body = {"decision": "edit", "note": "仅补缺失项", "first": 2, "last": 2, "replacement": replacement}
+    calls = []
+
+    def reply(p, messages, mode, *, cancel, schema):
+        calls.append(messages)
+        assert set(schema["required"]) == set(body)
+        assert "1 | def timeout(cfg):\n2 |     没写 timeout" in messages[1]["content"]
+        return json.dumps(body | override)
+
+    monkeypatch.setattr(model, "complete", reply)
+    tip = complete_input(project, replace(profile, structured=True), draft, chat.Context(), [])
+    assert len(calls) == 1
+    if override:
+        assert not tip.proposal
+    else:
+        assert tip.proposal.span == "L2"
+        assert tip.proposal.apply(draft, 1) == "def timeout(cfg):\n" + replacement
+
+
+def test_multiline_scratch_markdown_fallback(project, profile, monkeypatch):
+    def reply(p, messages, mode, *, cancel, schema):
+        assert schema is None
+        return "补齐返回值。\n```suggestion 2-2\n    return 0\n```"
+
+    monkeypatch.setattr(model, "complete", reply)
+    draft = "def zero():\n    返回零"
+    tip = complete_input(project, replace(profile, structured=False), draft, chat.Context(), [])
+    assert tip.proposal.apply(draft, 1) == "def zero():\n    return 0"
 
 
 @pytest.mark.parametrize("content", ["空列表应该返回什么？", "", "return None"])

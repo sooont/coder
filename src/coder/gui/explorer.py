@@ -53,6 +53,7 @@ class Explorer(QWidget):
         self.setMinimumWidth(283)
         self.jobs = Jobs(self)
         self.project = self.source = self.page = self.report = self.undo_pair = None
+        self.showing_draft = False
         self.samples = None
         self.nodes = {}
         self._populated = set()
@@ -131,7 +132,7 @@ class Explorer(QWidget):
         lower.addWidget(self.code, 1)
         self.range = label("", "small")
         self.write_btn = button(
-            "我来写", self.write, "pencil", "chip", "在选区中写草稿    Ctrl+E", color=MINT
+            "编辑选区", self.write, "pencil", "chip", "在选区中写草稿    Ctrl+E", color=MINT
         )
         self.quote_btn = button("引用", self.attach, "link", "outline", "把所选行加入下一条问题")
         row(lower, (self.range, 1), self.quote_btn, self.write_btn)
@@ -211,7 +212,7 @@ class Explorer(QWidget):
         self.back.setVisible(project.remote)
         self.write_btn.setVisible(project.drafts)
         self.guard_btn.setVisible(not project.remote)
-        self.write_btn.setText("本地草稿" if project.remote else "我来写")
+        self.write_btn.setText("本地草稿" if project.remote else "编辑选区")
         self.search.setPlaceholderText(
             "查找文件 · 远程只读" if project.remote else "查找文件    Ctrl+P"
         )
@@ -469,6 +470,8 @@ class Explorer(QWidget):
         self.jobs.start("file", lambda *_: documents.read(p, rel), done, fail)
 
     def display(self, src, first=0, last=0):
+        self.showing_draft = False
+        self.quote_btn.show()
         self.source = src
         self.write_btn.setVisible(self.project.drafts and not documents.office(src.rel))
         self.guard_btn.setVisible(not self.project.remote and not documents.office(src.rel))
@@ -486,12 +489,29 @@ class Explorer(QWidget):
         self.opened.emit(src)
         QTimer.singleShot(0, self.center_file)
 
+    def show_draft(self, selection, text, change=None):
+        """While typing instructions, display the actual working rows, not a second editor."""
+        if self.source != selection.source:
+            return
+        if text == selection.text:
+            if self.showing_draft:
+                self.display(selection.source, selection.first, selection.last)
+            return
+        self.showing_draft = True
+        self.path.setText(clip(self.source.rel.rsplit("/", 1)[-1], 22) + " · 未保存")
+        for control in (self.quote_btn, self.write_btn, self.guard_btn, self.undo_button):
+            control.hide()
+        self.code.load(text, self.source.rel, selection.first)
+        if change:
+            self.code.select(change.first, change.first + change.after.count("\n"))
+
     def center_file(self):
         if self.source and self.source.rel in self.nodes:
             item = self.nodes[self.source.rel]
             self.tree.scrollToItem(item, QAbstractItemView.ScrollHint.PositionAtCenter)
 
     def close_preview(self):
+        self.showing_draft = False
         self.jobs.stop("file")
         self.jobs.stop("locate")
         self.viewer.hide()
@@ -500,6 +520,9 @@ class Explorer(QWidget):
         self.opened.emit(None)
 
     def show_range(self, a, b):
+        if self.showing_draft:
+            self.range.setText(f"草稿  L{a}" if a == b else f"草稿  L{a}–{b}")
+            return
         guard = next((g for g in self.guards if g.overlaps(a, b)), None)
         self.guard_btn.setIcon(icon("lock", MINT if guard else "#95a4b6"))
         self.guard_btn.setToolTip(guard.reason if guard and guard.reason else "保护选区 · 查看维护理由")
@@ -516,6 +539,7 @@ class Explorer(QWidget):
         self.show_range(*self.code.selected())
 
     def selected(self):
+        require(not self.showing_draft, "当前显示未保存的草稿。")
         require(self.source, "请先在右侧打开文件，点击行号选择要写的部分。")
         return Selection(self.source, *self.code.selected())
 

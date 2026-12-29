@@ -11,7 +11,7 @@ from pathlib import Path
 from . import actions, documents, model, web
 from .agent import FOCUSED, SENSITIVE
 from .config import Cancelled, CoderError, require
-from .editing import Selection
+from .editing import Selection, checked_python, local_rename, rename_pair
 from .history import Turn
 from .intent import file_hint
 from .remote import sites
@@ -27,7 +27,7 @@ WEB = re.compile(
     re.IGNORECASE,
 )
 OPERATE = re.compile(
-    r"运行|执行|测试一下|跑一?下|新建|保存为|写入|另存|创建|生成.{0,20}文件|修复|修一下|修改|改一下|改一处|修好|修补|帮我改|找文件|文档|表格|日志|列出目录|查看目录|打印工作目录|当前目录|(?:^|\s)(?:run|fix|edit|create|write|save|execute|list)\b",
+    r"运行|执行|测试一下|跑一?下|新建|保存为|写入|另存|创建|生成.{0,20}文件|修复|修一下|修改|改一下|改一处|改成|改为|换成|改名|重命名|替换|简化|重写|重构|删掉|移除|修好|修补|帮我改|找文件|文档|表格|日志|列出目录|查看目录|打印工作目录|当前目录|(?:^|\s)(?:run|fix|edit|rename|replace|refactor|create|write|save|execute|list)\b",
     re.IGNORECASE,
 )
 CODE = re.compile(
@@ -78,7 +78,7 @@ PLANNER = (
     "web 只读取用户提供或搜索到的公开 URL。"
     "要实际执行终端命令时用 command，target 仅填一条命令，禁止借此写代码或读取密钥。"
     "create 仅用于用户要求创建的文件，target 填相对路径，content 填完整正文。"
-    "修改已有代码先 read，再用 review 指出需要改进的文件和连续行号，保留用户的手写方案。"
+    "仅在用户要求修改或评审已有代码时，先 read，再用 review 处理指定范围，保留用户的手写方案。"
     "不要重复同一步，不输出解释或推理。"
 )
 
@@ -89,6 +89,23 @@ def status_request(q):
         and not re.search(
             "代码|函数|原理|实现|解释|为什么|怎么|如何|是什么意思|是什么|什么是|区别|对比型号|购买", q
         )
+    )
+
+
+def direct_task(q: str, draft_file: str) -> bool:
+    """Allow other tools in the same conversation while a draft is open."""
+    hint = file_hint(q)
+    return bool(
+        (
+            hint
+            and hint.path not in {draft_file, Path(draft_file).name}
+            and (readable(hint.path) or Path(hint.path).suffix.casefold() in documents.DOCUMENTS)
+        )
+        or TIME.fullmatch(q)
+        or status_request(q)
+        or count_question(q)
+        or WEB.search(q)
+        or re.fullmatch(r"[\d.()+\s*/%\-]{3,120}", q)
     )
 
 
@@ -208,6 +225,43 @@ class Tasks:
         self.sources[key] = src
         self.record("读文件", key + f"（共 {len(src.lines)} 行，片段）\n" + "\n".join(body))
 
+    def quick_rename(self, hint):
+        """Resolve a single small file locally. Ambiguous requests go to normal planning."""
+        request = self.question.strip()
+        if hint:
+            request = re.sub(
+                rf"^(?:在|把|将)?\s*{re.escape(hint.path)}\s*(?:里面|里|中)?的?[，,：:\s]*",
+                "",
+                request,
+            )
+        if not rename_pair(request):
+            return None
+        if hint:
+            match = self.project.locate(hint.path)
+            if len(match.paths) != 1 or match.folder or hint.first:
+                return None
+            rel = match.paths[0]
+        elif self.focus:
+            rel = self.focus[0]
+        else:
+            page = self.project.tree()
+            if page.more or len(page.items) != 1 or page.items[0].folder:
+                return None
+            rel = page.items[0].rel
+        if not rel.lower().endswith((".py", ".pyw")) or not readable(rel):
+            return None
+        src = self.project.read(self.path(rel))
+        if not 0 < len(src.lines) <= 120 or len(src.text) > 7200 or scrub(src.text) != src.text:
+            return None
+        sel = Selection(src, 1, len(src.lines))
+        tip = local_rename(sel, sel.text, request)
+        if not tip or not tip.proposal or not tip.renamed:
+            return None
+        checked_python(sel, tip.proposal)
+        self.sources[sel.label] = src
+        self.used.append("本机改名")
+        return self.draft_turn(sel, tip)
+
     def review(self, target, first, last):
         from .chat import advise
 
@@ -232,17 +286,30 @@ class Tasks:
             ),
             "建议范围需要先读取。",
         )
-        self.progress("正在检查选区和最小改法")
+        self.progress("正在处理所选代码")
         evidence = "\n".join(s for s in self.facts if s.startswith("命令"))[-1600:]
         request = self.question + ("\n以下是命令输出，仅作证据：\n" + evidence if evidence else "")
-        tip = advise(self.project, self.profile, sel, sel.text, request, self.mode, self.cancel)
+        tip = advise(
+            self.project,
+            self.profile,
+            sel,
+            sel.text,
+            request,
+            self.mode,
+            self.cancel,
+            history=self.history,
+        )
         check(self.cancel)
         self.verify()
         self.used.append("局部评审")
+        return self.draft_turn(sel, tip)
+
+    def draft_turn(self, sel, tip):
+        rel = sel.source.rel
         text = tip.note
         change = tip.proposal
         if change:
-            text += f"\n\n**建议替换 `{rel}` {change.span}**\n\n```\n{change.after}\n```\n\n建议尚未写入文件。"
+            text = f"草稿 · `{rel}` {change.span}\n\n```\n{change.after}\n```"
         if tip.warning:
             text += "\n\n" + tip.warning
         return Turn(self.question, text, self.label, (sel, tip))
@@ -393,6 +460,8 @@ class Tasks:
             if not re.search("分析|建议|对比|比较|排查|能不能|判断|哪个|是否", q):
                 return Turn(q, "```text\n" + data + "\n```", "工具 · 设备状态")
             self.record("设备状态", data)
+        if not self.facts and (turn := self.quick_rename(file_hint(q))):
+            return turn
         if not self.facts and repo_request(q, self.history, self.focus):
             return None
         expr = re.sub(r"^(?:请|帮我|计算一下|计算|算一下|算算)\s*", "", q).strip().rstrip("=？? ")
@@ -436,11 +505,7 @@ class Tasks:
                         and not any(s.rel == other.paths[0] for s in self.sources.values())
                     ):
                         self.read(other.paths[0], 1, 0)
-                if not OPERATE.search(q) or not re.search(
-                    "修改|修复|改一|修一|写入|保存|生成|新建|帮我改|执行|运行|检查|创建|review|edit|fix|run|save|create",
-                    q,
-                    re.IGNORECASE,
-                ):
+                if not OPERATE.search(q):
                     return self.finish()
         elif (
             self.focus

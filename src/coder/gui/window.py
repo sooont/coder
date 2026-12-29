@@ -22,14 +22,13 @@ from PySide6.QtWidgets import (
 
 from .. import __version__, chat, documents, repository
 from ..actions import Confirmation
-from ..completion import likely_fragment
 from ..config import CoderError, save_settings, settings, source_root
 from ..guards import protect, release
 from ..history import History
 from ..intent import OPEN, file_hint, navigate, source_question
 from ..profiles import MODES, connection
 from ..remote import Remote, sites
-from ..tasks import status_request
+from ..tasks import direct_task, status_request
 from ..workspace import Local
 from .dialogs import ModelForm
 from .draft import DraftController, shortcut
@@ -37,7 +36,7 @@ from .editor import Composer
 from .explorer import DATA, Explorer
 from .jobs import Jobs
 from .style import MINT, ElidedLabel, button, clip, icon, label, line, mark, pane, row
-from .transcript import PROMPTS, Transcript
+from .transcript import Transcript
 
 
 class Window(QMainWindow):
@@ -207,7 +206,7 @@ class Window(QMainWindow):
         across.addStretch(1)
         self.hero, welcome = pane(gap=9, pad=(0, 0, 0, 16))
         welcome.addWidget(mark("brand", 38), alignment=Qt.AlignmentFlag.AlignHCenter)
-        welcome.addWidget(label("今天想做点什么？", "hero"), alignment=Qt.AlignmentFlag.AlignHCenter)
+        welcome.addWidget(label("Coder", "hero"), alignment=Qt.AlignmentFlag.AlignHCenter)
         body.addWidget(self.hero)
         self.notice_bar, self.notices = pane(pad=(6, 2, 6, 2), gap=5)
         body.addWidget(self.notice_bar)
@@ -227,9 +226,10 @@ class Window(QMainWindow):
         self.context_row = row(inner, self.context_btn, self.remove_context, None)
         self.context_row.hide()
         self.input = Composer()
-        self.input.setAccessibleName("输入问题")
-        self.input.setPlaceholderText("直接说你的意图，或写几行伪代码，Ctrl+Enter 补齐…")
+        self.input.setAccessibleName("发消息")
+        self.input.setPlaceholderText("发消息…")
         self.input.submitted.connect(self.submit)
+        self.input.toggle_edit.connect(self.start_write)
         self.input.attachment.connect(self.attach_file)
         self.input.stopped.connect(self.escape)
         self.input.focused.connect(self.input_focus)
@@ -237,47 +237,23 @@ class Window(QMainWindow):
         self.draft = DraftController(self, inner)
         inner.insertWidget(inner.count() - 1, self.input)
         self.attach_btn = button("", self.context_menu, "add", hint="引用选区或更改读取范围")
-        self.author_btn = button("我来写", self.start_write, "pencil", hint="选区草稿    Ctrl+E")
-        self.author_active = icon("pencil", MINT)
-        self.author_inactive = icon("pencil")
         self.mode_btn = button("标准", self.choose_mode, "settings", hint="切换当前模型的推理档位")
         self.send_btn = button("", self.send_or_stop, "send", "send", "发送    Enter", color="#161616")
         self.send_btn.setFixedSize(34, 34)
         self.send_btn.setIconSize(QSize(21, 21))
-        self.discuss_btn = button("讨论", self.discuss_mode, "ask", "chip", color=MINT)
-        row(
-            inner,
-            self.attach_btn,
-            self.discuss_btn,
-            self.author_btn,
-            None,
-            self.mode_btn,
-            self.send_btn,
-            gap=3,
-        )
+        row(inner, self.attach_btn, None, self.mode_btn, self.send_btn, gap=3)
         self.scope_label = label("", "small")
         self.scope_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.keys = label("Enter 发送    Ctrl+Enter 补齐", "small")
+        self.keys = label("Enter 发送    Shift+Enter 换行", "small")
         self.access_btn = button("仅对话", self.context_menu, "lock", "access", "选择可读取的资料")
         row(body, self.access_btn, (self.scope_label, 1), self.keys)
-        self.prompts, actions = pane(horizontal=True, gap=8, pad=(0, 12, 0, 0))
-        actions.addStretch()
-        self.file_prompt = button(
-            "读文档", self.pick_attachment, "file", "quick", "附加一份本机文档或表格"
-        )
-        actions.addWidget(self.file_prompt)
-        for i, (name, title, desc, _) in enumerate(PROMPTS):
-            b = button(title, lambda n=i: self.prompt(n), name, "quick", desc)
-            actions.addWidget(b)
-        actions.addStretch()
-        body.addWidget(self.prompts)
 
     def stage(self, occupied=None):
         if occupied is None:
             occupied = bool(self.transcript.messages)
         welcome = not occupied and not self.draft.active
         self.transcript.setVisible(not welcome)
-        for item in (self.before, self.after, self.hero, self.prompts):
+        for item in (self.before, self.after, self.hero):
             item.setVisible(welcome)
 
     def shortcuts(self):
@@ -294,22 +270,6 @@ class Window(QMainWindow):
             ("Ctrl+,", self.configure_dialog),
         ):
             shortcut(self, keys, action)
-
-    def set_discuss(self, on):
-        self.stage()
-        self.keys.setText("Enter 发送    Ctrl+Enter 补齐" if on else "Enter 换行    Ctrl+Enter 补齐")
-        self.discuss_btn.setObjectName("chip" if on else "")
-        for btn in (self.discuss_btn, self.author_btn):
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
-
-    def discuss_mode(self):
-        if self.draft.selection:
-            self.draft.begin_reply()
-        elif self.draft.active:
-            self.draft.leave()
-        else:
-            self.input.setFocus()
 
     def input_focus(self, on):
         self.compose.setProperty("active", on)
@@ -378,7 +338,7 @@ class Window(QMainWindow):
                 ("新建会话    Ctrl+N", self.new_chat),
                 ("切换项目", self.project_menu),
                 ("查找文件    Ctrl+P", self.find),
-                ("我来写    Ctrl+E", self.start_write),
+                ("编辑选区    Ctrl+E", self.start_write),
                 ("查看热点", self.focus),
                 ("模型设置    Ctrl+,", self.configure_dialog),
             ],
@@ -476,8 +436,7 @@ class Window(QMainWindow):
         self.project_btn.setToolTip(str(project.root or project.label))
         self.crumb.setText(clip(project.label, 20))
         self.crumb.setToolTip(project.label)
-        self.author_btn.setEnabled(True)
-        self.author_btn.setToolTip("本地草稿，远程不可写" if project.remote else "选区草稿    Ctrl+E")
+
         self.explorer.set_project(project)
         if project.remote:
             self.explorer.show()
@@ -569,6 +528,8 @@ class Window(QMainWindow):
             self.explorer.reveal(hint.path, hint.first, hint.last)
 
     def on_open(self, src):
+        if src and self.input.parked:
+            self.explorer.show_draft(self.draft.selection, self.input.draft_text())
         if src:
             self.explorer.show()
             self.fit_panes()
@@ -634,10 +595,14 @@ class Window(QMainWindow):
             return
         self.load_session(item.data(DATA))
 
-    def load_session(self, session):
+    def load_session(self, session, *, keep_draft=False):
         self.stop()
-        if self.draft.active:
+        if self.draft.active and not keep_draft:
             self.draft.leave()
+        if keep_draft:
+            self.draft.reset()
+            self.draft.reset_attachment()
+            self.dismiss_notice()
         self.draft.history.clear()
         try:
             turns = self.history.load(self.project.origin, self.binding, session)
@@ -655,7 +620,10 @@ class Window(QMainWindow):
         if self.draft.dirty:
             self.notice(
                 "聊天框中有未写入的选区。可继续编辑，或把内容保留在新会话。",
-                [("继续编辑", self.dismiss_notice), ("保留内容并新建", lambda: self.load_session(""))],
+                [
+                    ("继续编辑", self.dismiss_notice),
+                    ("保留内容并新建", lambda: self.load_session("", keep_draft=True)),
+                ],
             )
             return
         self.load_session("")
@@ -693,23 +661,18 @@ class Window(QMainWindow):
         self.when_ready = ""
         self.notice_bar.hide()
 
-    def prompt(self, index):
-        if index == 0:
-            self.fill(PROMPTS[index][3])
-        elif index == 1:
-            self.focus()
-        else:
-            self.start_write()
-
     def focus(self):
         self.explorer.show()
         self.explorer.tabs.setCurrentIndex(2)
 
     def start_write(self):
-        if self.input.parked:
-            self.draft.end_reply()
+        if self.draft.selection:
+            if self.input.parked and self.input.raw():
+                self.input.setFocus()
+                return
+            self.draft.begin_reply()
         elif self.draft.active:
-            self.input.setFocus()
+            self.draft.leave()
         elif self.explorer.source and self.project.drafts and not self.input.raw().strip():
             self.explorer.write()
         else:
@@ -835,7 +798,7 @@ class Window(QMainWindow):
             self.ref = None
             self.include = True
             self.show_context()
-            self.notice("已开启通用工具。命令和新建文件先预览，修改已有代码仍由你接受。")
+            self.notice("已开启通用工具。代码先改草稿，确认后写入。")
 
     def use_repo(self):
         if self.set_repo(True):
@@ -921,18 +884,10 @@ class Window(QMainWindow):
         )
         self.access_btn.setToolTip(c.label + "  ·  点击更改可读取的资料")
         self.access_btn.setIcon(icon("command" if c.full else "lock"))
-        self.file_prompt.setVisible(isinstance(self.project, Local))
-        if not self.draft.active:
-            self.input.setPlaceholderText(
-                "说说要办的事，或贴一段代码…"
-                if c.full
-                else "直接说你的意图，或写几行伪代码，Ctrl+Enter 补齐…"
-            )
-            self.discuss_btn.setText("助手" if self.full else "讨论")
         self.context_btn.setText(clip(c.label, 37))
         self.context_btn.setToolTip("点击预览 · " + c.label)
         if self.draft.active:
-            self.scope_label.setText("只改聊天框  ·  Ctrl+Z 撤销")
+            self.scope_label.setText("草稿未写入" if self.draft.dirty else "")
             return
         mode = "远程只读" if self.project.remote else self.project.label
         if c.samples:
@@ -946,8 +901,8 @@ class Window(QMainWindow):
 
     def escape(self):
         self.when_ready = ""
-        if self.input.parked:
-            self.draft.end_reply()
+        if self.draft.pending:
+            self.stop()
             return
         if self.settings_form:
             self.settings_form.dismiss()
@@ -975,7 +930,7 @@ class Window(QMainWindow):
             return
         if self.busy:
             return
-        if self.draft.active and not literal:
+        if self.draft.active and not self.input.parked and not literal:
             self.draft.request()
             return
         text = self.input.toPlainText().strip()
@@ -1011,6 +966,17 @@ class Window(QMainWindow):
             hint = file_hint(text)
             if (
                 hint
+                and not OPEN.match(text)
+                and not (
+                    repository.readable(hint.path)
+                    or Path(hint.path).suffix.casefold() in documents.DOCUMENTS
+                    or "/" in hint.path
+                    or "\\" in hint.path
+                )
+            ):
+                hint = None
+            if (
+                hint
                 and self.repo
                 and not OPEN.match(text)
                 and not chat.no_read(text)
@@ -1038,9 +1004,21 @@ class Window(QMainWindow):
         if literal:
             self.explorer.jobs.stop("locate")
             self.explorer.jobs.stop("file")
-        if not literal and likely_fragment(text) and len(text) <= 7200 and text.count("\n") < 120:
+        if (
+            self.input.parked
+            and not literal
+            and not chat.no_read(text)
+            and (not self.full or not direct_task(text, self.draft.selection.source.rel))
+        ):
             self.draft.request()
             return
+        if not literal and not self.draft.active and self.draft.proposal:
+            proposal = self.draft.proposal
+            if self.input.raw() == proposal.before:
+                self.input.clear()
+                self.transcript.begin(text, "")
+                self.received(chat.Turn(text, f"```\n{proposal.after}\n```", "本机补齐"))
+                return
         self.send(text, plain=literal)
 
     def located(self, text, hint, src):
@@ -1122,11 +1100,14 @@ class Window(QMainWindow):
         except CoderError as exc:
             self.notice(str(exc))
             return
-        self.pending = text
         self.input.clear()
         self.ref = None
         self.show_context()
         self.transcript.begin(text, context.label)
+        self.run_turn(text, context)
+
+    def run_turn(self, text, context):
+        self.pending = text
         self.heading.setText(clip(self.turns[0].question if self.turns else text, 36))
         self.send_state(True)
         p, profile, turns, mode = self.project, self.profile, list(self.turns), self.mode
@@ -1196,16 +1177,21 @@ class Window(QMainWindow):
         self.send_state(False)
         self.pending = ""
         self.turns.append(chat.Turn(turn.question, turn.answer, turn.context))
+        if self.input.parked:
+            self.draft.history = [*self.draft.history[-3:], self.turns[-1]]
         try:
             self.session = self.history.add(self.project.origin, self.binding, self.session, turn)
             self.refresh_history()
         except (CoderError, sqlite3.Error):
             self.notice("回复已显示，会话记录暂时无法写入。")
+        if turn.review and self.input.parked:
+            self.notice("原草稿仍然保留，本轮改动只在对话中显示。")
+            return
         if turn.review:
             selection, tip = turn.review
             self.reveal_ref(selection.label)
 
-            def show_suggestion():
+            def open_change():
                 try:
                     selection.verify(self.project)
                 except CoderError as exc:
@@ -1213,16 +1199,20 @@ class Window(QMainWindow):
                     return
                 self.draft.start(selection)
                 if self.draft.selection == selection:
-                    self.draft.snapshot = self.input.raw()
-                    self.draft.question = turn.question
-                    self.draft.refresh_attachment()
-                    self.draft.offer(tip.proposal)
+                    try:
+                        self.draft.edit(tip.proposal)
+                    except CoderError as exc:
+                        self.notice(str(exc))
+                        return
+                    self.draft.history.append(chat.Turn(turn.question, turn.answer, selection.label))
+                    self.draft.renamed = tip.renamed
+                    self.draft.begin_reply()
 
             if tip.proposal:
                 if self.input.raw():
-                    self.notice("已保留你正在输入的内容。", [("查看建议", show_suggestion)])
+                    self.notice("已保留你正在输入的内容。", [("打开草稿", open_change)])
                 else:
-                    show_suggestion()
+                    open_change()
         elif "新建文件" in turn.context:
             self.explorer.load_root()
             if turn.refs:

@@ -2,7 +2,7 @@ import threading
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QPlainTextEdit
+from PySide6.QtWidgets import QAbstractButton, QDialog, QPlainTextEdit
 
 from coder import chat
 from coder.editing import Advice, Proposal, Selection
@@ -42,13 +42,7 @@ def make_draft(window):
 def offer(draft):
     old = draft.editor.raw().split("\n")[-1]
     draft.snapshot = draft.editor.raw()
-    draft.window.transcript.begin(draft.snapshot, "fixture")
-    draft.display(
-        Advice(
-            "检查空输入。",
-            Proposal(2, 2, old, "    return 0 if not values else sum(values)/len(values)"),
-        )
-    )
+    draft.offer(Proposal(2, 2, old, "    return 0 if not values else sum(values)/len(values)"))
 
 
 def test_navigation_no_model_call(window, qtbot):
@@ -64,6 +58,143 @@ def test_navigation_no_model_call(window, qtbot):
     assert window.context().label == "src/calc.py:2-2"
     window.exclude()
     assert not window.context().content
+
+
+def test_blank_composer_accepts_prose_code_and_corrections(window, qtbot, monkeypatch):
+    sent = []
+
+    def answer(_project, _profile, text, context, history, *args, **kwargs):
+        sent.append((text, len(history)))
+        return Turn(text, "OK", context.label)
+
+    monkeypatch.setattr(chat, "ask", answer)
+    assert not window.input.raw() and not window.draft.active
+    assert not window.explorer.isVisible()
+    assert [w for w in window.findChildren(QPlainTextEdit) if not w.isReadOnly()] == [window.input]
+    names = {w.text() for w in window.findChildren(QAbstractButton) if w.isVisible()}
+    assert not names.intersection({"我来写", "讨论", "助手", "打磨代码", "了解项目", "读文档"})
+    messages = [
+        "输出三行文本",
+        "如果今天下雨就明天再说",
+        "for x in xs:\n    print(x)\n这段先别动",
+        "xs.append(y)\n解释一下这里的引用",
+        "算了，上句翻译成英文",
+    ]
+    for text in messages:
+        window.input.insertPlainText(text)
+        qtbot.keyClick(window.input, K.Key_Return)
+        qtbot.waitUntil(lambda: not window.busy)
+        assert not window.input.raw() and not window.draft.active
+    assert sent == [(text, i) for i, text in enumerate(messages)]
+
+
+def test_plain_enter_repairs_typo_without_stealing_next_message(window, qtbot):
+    window.input.insertPlainText("print（ab)")
+    assert not window.draft.actions.isVisible()
+    qtbot.keyClick(window.input, K.Key_Return)
+    assert "print(ab)" in window.transcript.messages[-1][1]
+    assert not window.input.raw() and not window.draft.active
+
+
+def test_draft_can_change_subject_and_use_workspace_without_replacing_next_input(
+    window, qtbot, monkeypatch
+):
+    import json
+    from dataclasses import replace
+
+    from coder.editing import REVIEW_SCHEMA
+
+    gate = threading.Event()
+    calls = []
+    window.profile = replace(window.profile, structured=True)
+    window.use_full()
+    window.input.insertPlainText("把 src/calc.py 里的 values 改成 samples")
+    qtbot.keyClick(window.input, K.Key_Return)
+    qtbot.waitUntil(lambda: window.input.parked is not None)
+    original = window.input.draft_text()
+    count = len(window.transcript.messages)
+    question = "查一下谁调用这个函数"
+
+    def decide(_p, messages, mode, *, cancel, schema):
+        assert "tools" in schema["properties"]["decision"]["enum"]
+        assert "tools" not in REVIEW_SCHEMA["properties"]["decision"]["enum"]
+        assert messages[-1]["content"].endswith(question)
+        gate.wait(2)
+        return json.dumps({"decision": "tools", "note": "", "first": 0, "last": 0, "replacement": ""})
+
+    def lookup(p, profile, text, context, turns, *args, **kwargs):
+        calls.append((text, context.focus, context.full))
+        return Turn(text, "没有找到调用点。", "仓库只读")
+
+    monkeypatch.setattr(chat.model, "complete", decide)
+    monkeypatch.setattr(chat, "ask", lookup)
+    window.input.insertPlainText(question)
+    qtbot.keyClick(window.input, K.Key_Return)
+    window.input.insertPlainText("这句还没发")
+    gate.set()
+    qtbot.waitUntil(lambda: not window.busy)
+    assert calls == [(question, ("src/calc.py", 1), True)]
+    assert len(window.transcript.messages) == count + 2
+    assert window.transcript.messages[-1][1] == "没有找到调用点。"
+    assert window.input.raw() == "这句还没发" and window.input.draft_text() == original
+    window.draft.leave(clear=True)
+
+
+def test_direct_file_edit_from_empty_composer_then_tool_and_undo(window, project, qtbot):
+    window.use_full()
+    before = project.read("src/calc.py")
+    for message, new in [
+        ("把 src/calc.py 里的 values 改成 xs", "xs"),
+        ("这个项目里有多少个 Python 源文件", "xs"),
+        ("算了，叫 nums", "nums"),
+        ("23 * 19", "nums"),
+    ]:
+        window.input.insertPlainText(message)
+        qtbot.keyClick(window.input, K.Key_Return)
+        qtbot.waitUntil(lambda: not window.busy)
+        assert window.input.parked and not window.input.raw()
+        assert window.input.draft_text().startswith(f"def average({new}):")
+        assert not window.draft.proposal and project.read(before.rel) == before
+        if "Python" in message:
+            assert "本机统计" in window.turns[-1].context
+    assert "437" in window.transcript.messages[-1][1]
+    qtbot.waitUntil(lambda: window.explorer.showing_draft)
+    assert window.explorer.code.toPlainText() == window.input.draft_text()
+    qtbot.keyClick(window.input, K.Key_S, M.ControlModifier)
+    assert window.input.parked and window.draft.previewed
+    window.input.insertPlainText("等一下")
+    assert not window.draft.previewed
+    window.draft.write()
+    assert project.read(before.rel) == before
+    window.input.clear()
+    qtbot.keyClick(window.input, K.Key_Z, M.ControlModifier)
+    assert window.input.draft_text().startswith("def average(xs):")
+    assert window.explorer.code.toPlainText() == window.input.draft_text()
+    assert not window.input.raw()
+    window.draft.leave(clear=True)
+
+
+@pytest.mark.parametrize("next_message", ["", "我接着说"])
+def test_error_restores_user_input_without_overwriting_new_text(
+    window, qtbot, monkeypatch, next_message
+):
+    gate = threading.Event()
+
+    def fail(*_args, **_kwargs):
+        gate.wait(2)
+        raise OSError("连接已断开")
+
+    monkeypatch.setattr(chat, "advise", fail)
+    d = make_draft(window)
+    d.begin_reply()
+    window.input.insertPlainText("刚刚那行换个写法")
+    qtbot.keyClick(window.input, K.Key_Return)
+    window.input.insertPlainText(next_message)
+    gate.set()
+    qtbot.waitUntil(lambda: not window.busy)
+    assert window.input.raw() == (next_message or "刚刚那行换个写法")
+    assert window.input.draft_text() == d.selection.text
+    d.leave(clear=True)
 
 
 def test_shortcuts_never_auto_write(qtbot, project, window):
@@ -84,6 +215,166 @@ def test_shortcuts_never_auto_write(qtbot, project, window):
     qtbot.keyClick(d.editor, K.Key_Tab)
     assert "\t" in d.editor.raw() and path.read_bytes() == raw
     d.leave(clear=True)
+
+
+def test_tab_reuses_name_without_touching_file(qtbot, project, window):
+    file = project.path("src/calc.py")
+    old = file.read_bytes()
+    window.draft.start(Selection(project.read("src/calc.py"), 2, 2))
+    editor = window.input
+    editor.selectAll()
+    qtbot.keyClicks(editor, "    return ave")
+    qtbot.keyClick(editor, K.Key_Tab)
+    assert editor.raw() == "    return average"
+    qtbot.keyClick(editor, K.Key_Z, M.ControlModifier)
+    assert editor.raw() == "    return ave"
+    assert not window.busy and not window.turns and file.read_bytes() == old
+    window.draft.leave(clear=True)
+    window.draft.start()
+    qtbot.keyClicks(editor, "ave")
+    qtbot.keyClick(editor, K.Key_Tab)
+    assert editor.raw() == "ave"
+
+
+def test_tab_only_completes_one_name_at_word_end(qtbot):
+    editor = Composer()
+    qtbot.addWidget(editor)
+    editor.set_drafting(True, "path_count path_total")
+    editor.insertPlainText("path_")
+    qtbot.keyClick(editor, K.Key_Tab)
+    assert editor.raw() == "path_"
+    editor.setPlainText("# 🌱\npath_total = 1\nvalue = '🌱', path_c)")
+    cursor = editor.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    cursor.movePosition(cursor.MoveOperation.Left)
+    editor.setTextCursor(cursor)
+    qtbot.keyClick(editor, K.Key_Tab)
+    assert editor.raw().endswith("🌱', path_count)")
+    qtbot.keyClick(editor, K.Key_Left)
+    qtbot.keyClick(editor, K.Key_Tab)
+    assert editor.raw().endswith("🌱', path_count)")
+
+
+@pytest.mark.parametrize("indent", ["  ", "    ", "\t", "\t  "])
+def test_draft_enter_follows_indentation(qtbot, indent):
+    editor = Composer()
+    qtbot.addWidget(editor)
+    editor.set_drafting(True)
+    line = indent + "count += 1"
+    editor.insertPlainText(line)
+    qtbot.keyClick(editor, K.Key_Return)
+    assert editor.raw() == line + "\n" + indent
+    qtbot.keyClick(editor, K.Key_Z, M.ControlModifier)
+    assert editor.raw() == line
+    qtbot.keyClick(editor, K.Key_Return, M.ShiftModifier)
+    assert editor.raw() == line + "\n"
+
+
+def test_enter_replacing_lines_keeps_the_previous_indent(qtbot):
+    editor = Composer()
+    qtbot.addWidget(editor)
+    editor.set_drafting(True)
+    text = "    first()\n    old()"
+    editor.setPlainText(text)
+    cursor = editor.textCursor()
+    cursor.movePosition(cursor.MoveOperation.EndOfBlock)
+    cursor.movePosition(cursor.MoveOperation.End, cursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+    qtbot.keyClick(editor, K.Key_Return)
+    assert editor.raw() == "    first()\n    "
+    qtbot.keyClick(editor, K.Key_Z, M.ControlModifier)
+    assert editor.raw() == text
+
+
+def test_drafting_moves_lines_and_keeps_cursor_and_undo(qtbot):
+    editor = Composer()
+    qtbot.addWidget(editor)
+    editor.set_drafting(True)
+    editor.insertPlainText("🍀\n  hello()")
+    qtbot.keyClick(editor, K.Key_Up, M.AltModifier)
+    assert editor.raw() == "  hello()\n🍀" and editor.textCursor().atBlockEnd()
+    qtbot.keyClick(editor, K.Key_Up, M.AltModifier)
+    assert editor.raw() == "  hello()\n🍀"
+    qtbot.keyClick(editor, K.Key_Z, M.ControlModifier)
+    assert editor.raw() == "🍀\n  hello()"
+
+
+def test_move_highlighted_rows_excludes_next_line_at_column_zero(qtbot):
+    editor = Composer()
+    qtbot.addWidget(editor)
+    editor.set_drafting(True)
+    editor.insertPlainText("a\nb\nc\nd\ne")
+    c = editor.textCursor()
+    c.setPosition(6)
+    c.setPosition(2, c.MoveMode.KeepAnchor)
+    editor.setTextCursor(c)
+    qtbot.keyClick(editor, K.Key_Down, M.AltModifier)
+    assert editor.raw() == "a\nd\nb\nc\ne"
+    assert (editor.textCursor().position(), editor.textCursor().anchor()) == (4, 8)
+    qtbot.keyClick(editor, K.Key_Up, M.AltModifier)
+    assert editor.raw() == "a\nb\nc\nd\ne"
+
+
+def test_line_move_is_inactive_in_discussion_and_parked_reply(qtbot):
+    editor = Composer()
+    qtbot.addWidget(editor)
+    editor.insertPlainText("one\ntwo")
+    qtbot.keyClick(editor, K.Key_Up, M.AltModifier)
+    assert editor.raw() == "one\ntwo"
+    editor.set_drafting(True)
+    editor.begin_reply()
+    editor.insertPlainText("why\nnow")
+    qtbot.keyClick(editor, K.Key_Up, M.AltModifier)
+    assert editor.raw() == "why\nnow"
+    editor.end_reply()
+    assert editor.raw() == "one\ntwo"
+
+
+def test_repeat_local_rename_uses_unsaved_draft(window, project, qtbot):
+    window.profile = None
+    window.draft.start(Selection(project.read("src/calc.py"), 1, 2))
+    original = window.input.raw()
+    qtbot.keyClick(window.input, K.Key_E, M.ControlModifier)
+    assert not window.draft.dirty
+    for command, new in [
+        ("把 values 改成 samples", "samples"),
+        ("算了，叫 measurements", "measurements"),
+    ]:
+        window.input.insertPlainText(command)
+        qtbot.keyClick(window.input, K.Key_Return)
+        qtbot.waitUntil(lambda: not window.busy)
+        assert not window.draft.proposal and not window.draft.actions.isVisible()
+        assert window.input.parked and window.input.raw() == ""
+        assert window.input.draft_text() == original.replace("values", new)
+        assert "建议" not in window.transcript.messages[-1][1]
+    qtbot.keyClick(window.input, K.Key_Z, M.ControlModifier)
+    assert window.input.parked and not window.input.raw()
+    assert window.input.draft_text() == original.replace("values", "samples")
+    assert Selection(project.read("src/calc.py"), 1, 2).text == original
+
+
+def test_offline_rename_follows_highlighted_rows_in_changed_draft(window, project, qtbot):
+    window.profile = None
+    sel = Selection(project.read("src/calc.py"), 1, 2)
+    window.draft.start(sel)
+    editor = window.input
+    before = 'def f(values):\n    saved = values\n    return values, "values"'
+    editor.setPlainText(before)
+    cursor = editor.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    cursor.movePosition(cursor.MoveOperation.StartOfBlock, cursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+    qtbot.keyClick(window.input, K.Key_E, M.ControlModifier)
+    editor.insertPlainText("把 values 改成 saved")
+    qtbot.keyClick(editor, K.Key_Return)
+    qtbot.waitUntil(lambda: not window.busy)
+    assert "L3" in window.transcript.messages[-1][1]
+    assert editor.draft_text() == before.replace("return values", "return saved")
+    editor.insertPlainText("改成 original")
+    qtbot.keyClick(editor, K.Key_Return)
+    qtbot.waitUntil(lambda: not window.busy)
+    assert editor.draft_text() == before.replace("return values", "return original")
+    assert project.read(sel.source.rel).version == sel.source.version
 
 
 def test_accept_invalidated_by_edit(window):
@@ -181,7 +472,7 @@ def test_input_selection_scope(window, qtbot, monkeypatch):
     qtbot.waitUntil(lambda: not window.busy)
     assert "# human" not in prompts[0] and "# keep" not in prompts[0]
     assert not window.draft.history
-    qtbot.keyClick(window.input, K.Key_Tab)
+    assert not window.draft.proposal
     assert window.input.raw() == "# human\nfor x in numbers:\n    print(x)\n# keep"
     qtbot.keyClick(window.input, K.Key_Z, M.ControlModifier)
     assert window.input.raw() == old
@@ -226,14 +517,9 @@ def test_answer_in_same_composer_preserves_code_and_undo(window, project, qtbot,
     original = editor.raw()
     editor.insertPlainText("  # human")
     authored = editor.raw()
-    pos = editor.textCursor().position()
     d.request()
     qtbot.waitUntil(lambda: not window.busy)
-    assert window.discuss_btn.text() == "回答问题" and not d.proposal
-    assert window.discuss_btn.sizeHint().width() >= window.discuss_btn.fontMetrics().horizontalAdvance(
-        "回答问题"
-    )
-    window.discuss_btn.click()
+    assert d.followup == "空列表时该返回什么？" and not d.proposal
     assert editor.parked and editor.raw() == "" and d.dirty
     assert len([e for e in window.findChildren(QPlainTextEdit) if not e.isReadOnly()]) == 1
     editor.insertPlainText("空列表返回零")
@@ -241,12 +527,13 @@ def test_answer_in_same_composer_preserves_code_and_undo(window, project, qtbot,
     assert not d.previewed and not d.save.isVisible()
     qtbot.keyClick(editor, K.Key_Return)
     qtbot.waitUntil(lambda: not window.busy)
-    assert not editor.parked and editor.raw() == authored and editor.textCursor().position() == pos
+    assert editor.parked and not editor.raw() and editor.draft_text().endswith("    return 0")
     assert review == [(authored, ""), (authored, "空列表时该返回什么？\n空列表返回零")]
     assert window.transcript.messages[-2][1] == "空列表返回零"
-    assert d.proposal and d.save.isVisible()
-    qtbot.keyClick(editor, K.Key_Tab)
+    assert not d.proposal
+    qtbot.keyClick(editor, K.Key_E, M.ControlModifier)
     assert editor.raw().endswith("    return 0")
+    assert not window.explorer.showing_draft
     editor.undo()
     assert editor.raw() == authored
     editor.undo()
@@ -255,7 +542,30 @@ def test_answer_in_same_composer_preserves_code_and_undo(window, project, qtbot,
     d.leave(clear=True)
 
 
-def test_can_redirect_a_suggestion_without_waiting_for_a_question(window, project, qtbot, monkeypatch):
+def test_new_chat_can_keep_unsaved_code_without_carrying_old_commands(window, qtbot):
+    d = make_draft(window)
+    original = d.selection.source
+    d.begin_reply()
+    window.input.insertPlainText("把 values 改成 nums")
+    qtbot.keyClick(window.input, K.Key_Return)
+    qtbot.waitUntil(lambda: not window.busy)
+    before = window.input.draft_text()
+    assert d.renamed == "nums" and window.explorer.showing_draft
+    window.new_chat()
+    keep = next(
+        b for b in window.notice_bar.findChildren(QAbstractButton) if b.text() == "保留内容并新建"
+    )
+    keep.click()
+    assert not d.history and not d.renamed and not window.turns
+    assert not window.notice_bar.isVisible()
+    assert window.input.parked and not window.input.raw() and window.input.draft_text() == before
+    d.leave(clear=True)
+    assert not window.explorer.showing_draft
+    assert window.explorer.code.toPlainText() == "\n".join(original.lines)
+    assert window.project.read(original.rel) == original
+
+
+def test_change_an_explicit_instruction_in_the_same_draft(window, project, qtbot, monkeypatch):
     seen = []
 
     def assess(p, profile, sel, text, question, *args, **kwargs):
@@ -270,14 +580,14 @@ def test_can_redirect_a_suggestion_without_waiting_for_a_question(window, projec
     window.attach_btn.click()
     d.request()
     qtbot.waitUntil(lambda: not window.busy)
-    assert d.proposal.after.endswith("0") and window.discuss_btn.text() == "补一句"
-    window.discuss_btn.click()
+    assert not d.proposal and d.editor.raw().endswith("0")
+    qtbot.keyClick(window.input, K.Key_E, M.ControlModifier)
     assert d.editor.parked and not d.proposal
     d.editor.insertPlainText("改成返回 None")
     qtbot.keyClick(d.editor, K.Key_Return)
     qtbot.waitUntil(lambda: not window.busy)
-    assert seen[1].startswith(seen[0]) and seen[1].endswith("改成返回 None")
-    assert d.editor.raw() == original and d.proposal.after.endswith("None")
+    assert seen == ["空列表返回零", "改成返回 None"]
+    assert d.editor.draft_text() == original.split("\n")[0] + "\n    return None"
     assert project.read("src/calc.py").version == d.selection.source.version
     d.leave(clear=True)
 
@@ -287,12 +597,15 @@ def test_cancel_explanation_restores_selection_and_prevents_switch(window, qtbot
     editor = d.editor
     original = editor.raw()
     editor.selectAll()
-    window.discuss_btn.click()
+    qtbot.keyClick(window.input, K.Key_E, M.ControlModifier)
     editor.insertPlainText("还没有发出的想法")
     window.open_local(tmp_path)
     assert editor.parked and window.project.root != tmp_path
     assert not window.busy
     qtbot.keyClick(editor, K.Key_Escape)
+    assert editor.raw() == "还没有发出的想法" and editor.parked
+    editor.clear()
+    qtbot.keyClick(editor, K.Key_E, M.ControlModifier)
     assert editor.raw() == original and editor.textCursor().hasSelection()
     assert not d.question and not editor.parked and not d.dirty
 
@@ -573,7 +886,7 @@ def test_assistant_code_review_in_same_composer(qtbot, project, window, monkeypa
     monkeypatch.setattr(
         chat,
         "advise",
-        lambda *args: Advice(
+        lambda *args, **kwargs: Advice(
             "给空列表一个默认值。",
             Proposal(2, 2, before.lines[1], "    return sum(values)/len(values) if values else 0"),
         ),
@@ -581,13 +894,13 @@ def test_assistant_code_review_in_same_composer(qtbot, project, window, monkeypa
     window.use_full()
     window.fill("修复 src/calc.py 的空列表报错")
     window.submit()
-    qtbot.waitUntil(lambda: bool(window.draft.proposal))
+    qtbot.waitUntil(lambda: bool(window.draft.dirty))
     qtbot.waitUntil(lambda: window.explorer.source is not None)
     assert not window.turns[-1].review
     assert window.draft.editor is window.input and window.draft.selection.source == before
     assert window.explorer.source == before
-    qtbot.keyClick(window.input, K.Key_Tab)
-    assert window.input.raw().endswith("else 0") and project.read(before.rel) == before
+    assert not window.draft.proposal and window.input.parked and not window.input.raw()
+    assert window.input.draft_text().endswith("else 0") and project.read(before.rel) == before
     qtbot.keyClick(window.input, K.Key_S, M.ControlModifier)
     assert window.draft.confirm.isVisible() and project.read(before.rel) == before
     window.draft.confirm.click()

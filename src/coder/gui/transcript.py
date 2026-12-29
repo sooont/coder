@@ -18,16 +18,6 @@ from PySide6.QtWidgets import (
 from .style import button, clip, label, mark, pane, row
 
 ALIGN = Qt.AlignmentFlag
-PROMPTS = [
-    (
-        "code",
-        "了解项目",
-        "从目录和入口入手，梳理关键路径",
-        "这个代码库是做什么的？请指出入口和下一步最值得读的文件。",
-    ),
-    ("pulse", "查找热点", "按 0.1% 或 1% 的阅读范围筛选函数", ""),
-    ("pencil", "打磨代码", "选择几行代码，由你写，Coder 给建议", ""),
-]
 
 
 class RichText(QTextBrowser):

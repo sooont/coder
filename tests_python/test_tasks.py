@@ -192,8 +192,9 @@ def test_failure_evidence_to_single_code_review(project, profile, monkeypatch):
     monkeypatch.setattr(actions, "run_command", lambda *a: "退出码 1\nZeroDivisionError")
     before = project.read("src/calc.py")
 
-    def advise(project, profile, sel, draft, question, *args):
+    def advise(project, profile, sel, draft, question, *args, history):
         assert "ZeroDivisionError" in question
+        assert not history
         return Advice(
             "给空值一个结果",
             Proposal(
@@ -318,7 +319,7 @@ def test_search_keeps_summary_when_page_failed(project, profile, monkeypatch):
 
 def test_review_with_trailing_newline_and_explicit_scope(project, profile, monkeypatch):
     mock_plan(monkeypatch, {"action": "review", "target": "src/calc.py", "first": 1, "last": 5})
-    monkeypatch.setattr(chat, "advise", lambda *args: Advice("保持原写法。"))
+    monkeypatch.setattr(chat, "advise", lambda *args, history: Advice("保持原写法。"))
     t = run(project, profile, "修改 src/calc.py，看看是否需要简化")
     assert t.review[0].text.endswith("\n")
     assert t.review[1].proposal is None

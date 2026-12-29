@@ -397,7 +397,7 @@ def run(args):
             print(f"本机标点补齐 · {hint.span}\n{hint.after}")
             return
     profile = connection()
-    require(profile, "请在桌面版模型设置中配置连接，或运行 coder setup。")
+    require(profile or cmd == "suggest", "请在桌面版模型设置中配置连接，或运行 coder setup。")
     if cmd in ("suggest", "complete"):
         if cmd == "suggest":
             sel = selection(project, args.selection)

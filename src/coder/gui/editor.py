@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from pygments.lexers import get_lexer_for_filename
 from pygments.token import Comment, Keyword, Name, Number, Operator, String
 from pygments.util import ClassNotFound
@@ -207,7 +209,9 @@ class Composer(QPlainTextEdit):
     attachment = Signal(str)
     submitted = Signal()
     complete = Signal()
+    toggle_edit = Signal()
     accept_suggestion = Signal()
+    undo_draft = Signal()
     preview = Signal()
     stopped = Signal()
     focused = Signal(bool)
@@ -267,8 +271,9 @@ class Composer(QPlainTextEdit):
             )
         )
 
-    def set_drafting(self, active):
+    def set_drafting(self, active, source=""):
         self.drafting = active
+        self.source_text = source
         self.setTabChangesFocus(not (active or self.offer))
         self.setStyleSheet(
             "QPlainTextEdit#composerText{font-family:Consolas,'Microsoft YaHei UI',monospace;}"
@@ -286,49 +291,146 @@ class Composer(QPlainTextEdit):
             event.type() == event.Type.KeyPress
             and event.key() == K.Key_Tab
             and not event.modifiers()
-            and self.offer
             and not self.preedit
         ):
-            self.accept_suggestion.emit()
-            return True
+            if self.offer:
+                self.accept_suggestion.emit()
+                return True
+            if self.drafting and not self.parked and self._name_tab():
+                return True
         return super().event(event)
+
+    def _name_tab(self):
+        """Handle Tab on a name. Leave ambiguous prefixes untouched."""
+        cursor = self.textCursor()
+        if cursor.hasSelection():
+            return False
+        left = QTextCursor(cursor)
+        left.movePosition(QTextCursor.MoveOperation.StartOfBlock, QTextCursor.MoveMode.KeepAnchor)
+        text = left.selectedText()
+        prefix = re.search(r"\b[A-Za-z_]\w{2,}\Z", text)
+        if not prefix:
+            return False
+        if re.match(r"\w", cursor.block().text()[len(text) :]):
+            return True
+        # Start the search with the literal prefix so long files can skip non-matches.
+        pattern = re.compile(prefix[0] + r"(\w+)")
+        suffix = ""
+        for source in (self.raw(), self.source_text):
+            for match in pattern.finditer(source):
+                if match.start() and re.match(r"\w", source[match.start() - 1]):
+                    continue
+                if suffix and suffix != match[1]:
+                    return True
+                suffix = match[1]
+        if suffix:
+            cursor.beginEditBlock()
+            cursor.insertText(suffix)
+            cursor.endEditBlock()
+            self.setTextCursor(cursor)
+        return True
 
     def raw(self):
         return self.document().toRawText().replace("\u2029", "\n")
 
-    def apply(self, proposal, base):
-        proposal.apply(self.raw(), base)
-        start = self.document().findBlockByNumber(proposal.first - base)
-        end = self.document().findBlockByNumber(proposal.last - base)
+    def draft_text(self):
+        if self.parked:
+            return self.parked[0].toRawText().replace("\u2029", "\n")
+        return self.raw()
+
+    def apply(self, proposal, base, target=None):
+        proposal.apply(self.draft_text(), base)
+        document = self.parked[0] if self.parked else self.document()
+        start = document.findBlockByNumber(proposal.first - base)
+        end = document.findBlockByNumber(proposal.last - base)
         cursor = QTextCursor(start)
         cursor.setPosition(end.position() + end.length() - 1, QTextCursor.MoveMode.KeepAnchor)
         cursor.beginEditBlock()
         cursor.insertText(proposal.after)
         cursor.endEditBlock()
-        self.setTextCursor(cursor)
+        if self.parked:
+            if target:
+                # Further commands stay inside the same user-highlighted rows.
+                delta = proposal.after.count("\n") - proposal.before.count("\n")
+                first = document.findBlockByNumber(target[0] - base)
+                last = document.findBlockByNumber(target[1] - base + delta)
+                cursor.setPosition(first.position())
+                cursor.setPosition(last.position() + last.length() - 1, cursor.MoveMode.KeepAnchor)
+            self.parked = document, cursor, self.parked[2]
+        else:
+            self.setTextCursor(cursor)
         self.setFocus()
 
     def inputMethodEvent(self, event):
         self.preedit = bool(event.preeditString())
         super().inputMethodEvent(event)
 
+    def _move_rows(self, up):
+        """Swap the selected rows with their neighbour in one undo step."""
+        c = self.textCursor()
+        doc = self.document()
+        start, end = c.selectionStart(), c.selectionEnd()
+        first, last = doc.findBlock(start), doc.findBlock(max(start, end - 1))
+        if up:
+            first = first.previous()
+        else:
+            last = last.next()
+        if not first.isValid() or not last.isValid():
+            return
+        # Block lengths and cursor offsets both count UTF-16 units, including the break.
+        delta = -first.length() if up else last.length()
+        anchor, position = c.anchor() + delta, c.position() + delta
+        c.setPosition(first.position())
+        c.setPosition(last.position() + last.length() - 1, c.MoveMode.KeepAnchor)
+        rows = c.selectedText().split("\u2029")
+        rows = rows[1:] + rows[:1] if up else rows[-1:] + rows[:-1]
+        c.beginEditBlock()
+        c.insertText("\n".join(rows))
+        c.endEditBlock()
+        limit = doc.characterCount() - 1
+        c.setPosition(min(anchor, limit))
+        c.setPosition(min(position, limit), c.MoveMode.KeepAnchor)
+        self.setTextCursor(c)
+
     def keyPressEvent(self, event):
         if not self.preedit:
+            if (
+                self.drafting
+                and not self.parked
+                and event.modifiers() == MOD.AltModifier
+                and event.key() in (K.Key_Up, K.Key_Down)
+            ):
+                self._move_rows(event.key() == K.Key_Up)
+                return
             if event.modifiers() & MOD.ControlModifier:
+                if event.key() == K.Key_E and event.modifiers() == MOD.ControlModifier:
+                    self.toggle_edit.emit()
+                    return
+                if event.key() == K.Key_Z and self.parked and not self.raw():
+                    self.undo_draft.emit()
+                    return
                 if event.key() in (K.Key_Enter, K.Key_Return):
                     self.complete.emit()
                     return
                 if event.key() == K.Key_S:
                     self.preview.emit()
                     return
-            if (
-                (not self.drafting or self.parked)
-                and event.key() in (K.Key_Enter, K.Key_Return)
-                and not event.modifiers() & MOD.ShiftModifier
-            ):
-                if not event.isAutoRepeat():
-                    self.submitted.emit()
-                return
+            if event.key() in (K.Key_Enter, K.Key_Return):
+                if event.modifiers() & MOD.ShiftModifier:
+                    # Qt's soft break is U+2028, not a source code newline.
+                    self.insertPlainText("\n")
+                    return
+                if not self.drafting or self.parked:
+                    if not event.isAutoRepeat():
+                        self.submitted.emit()
+                    return
+                cursor = self.textCursor()
+                cursor.setPosition(cursor.selectionStart())
+                if cursor.atBlockEnd():
+                    indent = re.match(r"[ \t]+(?=\S)", cursor.block().text())
+                    if indent:
+                        self.insertPlainText("\n" + indent[0])
+                        return
             if event.key() == K.Key_Escape:
                 self.stopped.emit()
                 return
