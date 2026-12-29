@@ -1,14 +1,20 @@
-# Components
+# Third-party software
 
-Coder Workbench is independent of the OpenCode team and of [Coder Technologies](https://github.com/coder/coder). The local executable name `coder` can conflict with other software. Check `Get-Command coder -All` or `command -v coder` before installing globally.
+Coder's own code is under the [MIT license](LICENSE). The desktop distributions include separately licensed software. Installed package versions and notices are collected from the build environment under `licenses/dependencies` inside the package resources. The Python runtime's terms are included in `Python-LICENSE.txt`.
 
-| Component | Use | License and source |
-| --- | --- | --- |
-| OpenCode 2.6.7 | Terminal UI, tool execution and ACP sessions in a separate process | [OpenCode](https://github.com/anomalyco/opencode) · MIT |
-| @vscode/tree-sitter-wasm 0.3.1 | Tree-sitter runtime and precompiled language grammars | [Microsoft](https://github.com/microsoft/vscode-tree-sitter-wasm) · MIT for the package, see upstream notices for individual grammars |
-| diff 10.0.1 | Unified patch rendering | [jsdiff](https://github.com/kpdecker/jsdiff) · BSD-3-Clause |
-| playwright-core | Optional browser test driver | [Playwright](https://github.com/microsoft/playwright) · Apache-2.0 |
+## Qt
 
-The source archive excludes these dependencies, OpenCode executables, model weights, user profiles, session databases and third-party repositories. The Windows installer can fetch the official x64 package from npm. Its expected SHA-512 is pinned in [Install.ps1](Install.ps1). The npm dependency versions and integrity values are in [package-lock.json](package-lock.json).
+Coder uses unmodified shared Qt libraries, PySide6 Essentials and Shiboken from [Qt for Python](https://doc.qt.io/qtforpython-6/licenses.html) under the LGPL v3 option. See [LGPL v3](pack/licenses/LGPL-3.txt) and [GPL v3](pack/licenses/GPL-3.txt) included with the packages. The Qt libraries remain separate and may be replaced with compatible builds. You may modify them and reverse engineer the application to debug modifications to these libraries.
 
-The pprof reader interprets the [profile.proto format](https://github.com/google/pprof/blob/main/proto/profile.proto). The GUI speaks [ACP](https://agentclientprotocol.com/protocol/v1/initialization) using OpenCode's [stdio integration](https://opencode.ai/docs/cli/acp/).
+Corresponding upstream sources are available from the [Qt source archive](https://download.qt.io/archive/qt/), [Qt for Python source archive](https://download.qt.io/official_releases/QtForPython/) and [PySide source repository](https://code.qt.io/cgit/pyside/pyside-setup.git/). Match the version shown in the bundled dependency notices. Coder's [build guide](docs/python.md) describes how to assemble the package in an environment containing the selected libraries.
+
+## Runtime and distribution
+
+- [CPython](https://www.python.org/downloads/source/) provides the runtime and standard library.
+- [Tree-sitter](https://github.com/tree-sitter/tree-sitter) and its Python, C, C++, JavaScript, TypeScript, Go and Rust grammars provide syntax parsing.
+- [Pygments](https://pygments.org/) supplies source highlighting.
+- [HTTPX](https://www.python-httpx.org/) and its dependencies handle model and network requests.
+- [psutil](https://github.com/giampaolo/psutil), [defusedxml](https://github.com/tiran/defusedxml) and [pypdf](https://github.com/py-pdf/pypdf) support system reporting and document reading.
+- [PyInstaller](https://pyinstaller.org/) produces the app directories and bootloader. [Inno Setup](https://jrsoftware.org/isinfo.php) builds the Windows installer.
+
+Git, OpenSSH, model servers and model weights are supplied by the user. No user profiles, chat records or API credentials are included.

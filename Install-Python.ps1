@@ -56,7 +56,7 @@ if (!$SkipShortcuts) {
     $Desktop = [Environment]::GetFolderPath('DesktopDirectory')
     $Programs = [Environment]::GetFolderPath('Programs')
     $Shell = New-Object -ComObject WScript.Shell
-    $Icon = Join-Path $SourceRoot 'assets\coder.ico'
+    $Icon = Join-Path $SourceRoot 'src\coder\resources\coder.ico'
     foreach ($Folder in @($Desktop,$Programs)) {
         if (!$Folder -or !(Test-Path -LiteralPath $Folder)) { continue }
         foreach ($Interface in @('gui','chat')) {

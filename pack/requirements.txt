@@ -1,0 +1,7 @@
+# Build tools only. Runtime dependencies are listed in pyproject.toml.
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+Pillow>=11,<14 ; sys_platform == "darwin"
+ziglang==0.14.1 ; sys_platform == "win32"
+build>=1.2,<2
+ruff==0.17.8

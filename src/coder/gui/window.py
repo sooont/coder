@@ -161,6 +161,7 @@ class Window(QMainWindow):
         top.addWidget(button("", self.find, "find", hint="查找文件    Ctrl+P"))
         top.addWidget(button("", self.changes, "git", hint="查看改动"))
         top.addWidget(button("", self.focus, "pulse", hint="分析热点"))
+        top.addWidget(button("", self.configure_dialog, "settings", hint="模型设置    Ctrl+,"))
         top.addWidget(button("", self.toggle_right, "rightpane", hint="切换项目面板    Ctrl+Alt+B"))
         self.main.addWidget(bar)
         self.transcript = Transcript()

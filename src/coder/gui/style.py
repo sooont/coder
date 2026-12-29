@@ -53,7 +53,7 @@ STROKES = {
     "undo": "M4 10h10a6 6 0 0 1 0 12 M9 5l-5 5 5 5",
 }
 
-CSS = """
+QT_STYLE = """
 QWidget { color: #ebebec; font-size: 14px; }
 QMainWindow, QDialog, QMessageBox, QWidget#window, QWidget#bar { background: #202022; }
 QWidget#sidebar, QWidget#explorer { background: #18181a; }
@@ -105,7 +105,7 @@ QLineEdit, QComboBox, QSpinBox { border:1px solid #333e49; border-radius:7px; pa
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color:#558e80; }
 QComboBox::drop-down { border:none; width:18px; }
 QComboBox QAbstractItemView { background:#232c36; selection-background-color:#30564e; }
-QPlainTextEdit, QTextBrowser, QTextEdit, QAbstractScrollArea, QScrollArea { border:0; background:transparent;
+QPlainTextEdit, QTextEdit, QAbstractScrollArea, QScrollArea { border:0; background:transparent;
                          selection-background-color:#365878; selection-color:#fff; }
 QPlainTextEdit#composerText { background:transparent; color:#f2f6fa; font-size:15px; padding:3px; }
 QPlainTextEdit#code { background:#12161b; color:#d8e2ed; border:0; }
@@ -163,7 +163,7 @@ def setup(app: QApplication):
     ]:
         palette.setColor(key, QColor(value))
     app.setPalette(palette)
-    app.setStyleSheet(CSS)
+    app.setStyleSheet(QT_STYLE)
 
 
 @lru_cache(maxsize=96)

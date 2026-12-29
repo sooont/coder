@@ -4,10 +4,10 @@ build-backend = "hatchling.build"
 
 [project]
 name = "coder-workbench"
-version = "0.9.1"
-description = "Native Python coding workbench for evidence-based review and human-authored edits"
+version = "0.10.0"
+description = "A native coding assistant for precise, human-directed changes in one conversation"
 requires-python = ">=3.11"
-readme = "docs/python.md"
+readme = "README.md"
 license = "MIT"
 dependencies = [
   "defusedxml>=0.7,<1",
@@ -39,17 +39,14 @@ coder-desktop = "coder.gui:launch"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/coder"]
-
-[tool.hatch.build.targets.wheel.force-include]
-"lib/reader.py" = "coder/resources/reader.py"
-"web/coder.svg" = "coder/resources/coder.svg"
-"assets/coder.ico" = "coder/resources/coder.ico"
+exclude = ["**/_coder_native.*"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src/coder", "/tests_python", "/pyproject.toml", "/lib/reader.py", "/web/coder.svg", "/assets/coder.ico", "/LICENSE", "/docs/python.md", "/Install-Python.ps1"]
+include = ["/src/coder", "/tests", "/pyproject.toml", "/LICENSE", "/README*.md", "/THIRD_PARTY.md", "/docs", "/Install-Python.ps1", "/pack"]
+exclude = ["**/_coder_native.*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests_python"]
+testpaths = ["tests"]
 qt_api = "pyside6"
 
 [tool.ruff]

@@ -10,10 +10,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .config import CoderError, digest, read_json, require, run_local, save_settings, settings
+from .config import CoderError, digest, home, read_json, require, run_local, save_settings, settings
 
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 MODES = {"default": "标准", "low": "快速", "check": "复核"}
+WINDOWS_VAULT = os.name == "nt"
+_session_keys: dict[tuple[Path, str], str] = {}
 
 
 def endpoint(value: str) -> str:
@@ -108,7 +110,7 @@ class Profile:
         ):
             value = os.environ.get("CODER_API_KEY", "")
         else:
-            return ""
+            value = _session_keys.get((home(), self.binding), "")
         require(value.isascii() and all(32 < ord(c) < 127 for c in value), "模型密钥格式无效。")
         return value
 
@@ -220,13 +222,23 @@ def save_custom(
         data["schemaFor"] = profile.binding
     if key:
         require(key.isascii() and all(32 < ord(c) < 127 for c in key), "请输入有效的模型密钥。")
-        data["sealed"] = base64.b64encode(_protect(key.encode(), profile.binding, True)).decode("ascii")
+        if WINDOWS_VAULT:
+            data["sealed"] = base64.b64encode(_protect(key.encode(), profile.binding, True)).decode(
+                "ascii"
+            )
     elif (
-        not clear
+        WINDOWS_VAULT
+        and not clear
         and previous.get("baseURL") == profile.base
         and previous.get("model") == profile.model
         and previous.get("sealed")
     ):
         data["sealed"] = previous["sealed"]
     save_settings(kind="custom", custom=data)
+    if not WINDOWS_VAULT:
+        slot = (home(), profile.binding)
+        token = key or ("" if clear else _session_keys.get(slot, ""))
+        _session_keys.clear()
+        if token:
+            _session_keys[slot] = token
     return custom_profile(data)

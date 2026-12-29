@@ -16,7 +16,7 @@ from .config import CoderError, require, save_settings, settings, source_root
 from .editing import Selection
 from .history import History
 from .intent import file_hint, navigate, source_question
-from .profiles import MODES, connection, existing_profile, save_custom
+from .profiles import MODES, WINDOWS_VAULT, connection, existing_profile, save_custom
 from .remote import Remote, site_for, sites
 from .workspace import Local, Project
 
@@ -325,7 +325,11 @@ def run(args):
         else:
             url = args.url or input("模型 API 地址 › ")
             name = args.model or input("模型 ID › ")
-            key = "" if args.clear_key else getpass.getpass("API Key（可留空）› ")
+            key = ""
+            if WINDOWS_VAULT and not args.clear_key:
+                key = getpass.getpass("API Key（可留空）› ")
+            elif not WINDOWS_VAULT:
+                print("仅保存连接参数。如需鉴权，请设置 CODER_API_URL、CODER_MODEL 和 CODER_API_KEY。")
             p = save_custom(
                 url,
                 name,

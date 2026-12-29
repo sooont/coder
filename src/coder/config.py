@@ -87,12 +87,7 @@ def source_root() -> Path | None:
 
 
 def asset(name: str) -> Path:
-    packaged = Path(__file__).parent / "resources" / name
-    if packaged.is_file():
-        return packaged
-    # Editable installs and the source distribution share the original read-only helper.
-    folder = {"reader.py": "lib", "coder.svg": "web", "coder.ico": "assets"}[name]
-    return Path(__file__).resolve().parents[2] / folder / name
+    return Path(__file__).parent / "resources" / name
 
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)

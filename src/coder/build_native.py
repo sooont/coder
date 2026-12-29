@@ -50,7 +50,8 @@ def build():
             "-o",
             "loops.o",
         )
-        run(*cc, "-shared", "-s", "candidates.o", "loops.o", "-o", LIBRARY.name)
+        link = ["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-s"]
+        run(*cc, *link, "candidates.o", "loops.o", "-o", LIBRARY.name)
         os.replace(Path(folder) / LIBRARY.name, LIBRARY)
     print("Built Coder native library", LIBRARY)
 

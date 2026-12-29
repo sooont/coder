@@ -98,7 +98,12 @@ class ModelForm(QWidget):
             self.model.setText(spec.get("model", ""))
             self.context.setValue(int(spec.get("context", 8192)))
             self.key.setPlaceholderText("留空沿用原密钥" if spec.get("sealed") else "无密钥时留空")
-            self.help.setText("Windows 使用当前账户加密密钥。更换地址或模型时需重新输入。")
+            if os.name == "nt":
+                self.help.setText("Windows 使用当前账户加密密钥。更换地址或模型时需重新输入。")
+            else:
+                self.key.setPlaceholderText("本次运行有效，留空沿用")
+                self.clear_key.setText("清除本次密钥")
+                self.help.setText("密钥仅在内存中保留。重启后需重新输入，或使用环境变量。")
         if os.environ.get("CODER_API_URL") and os.environ.get("CODER_MODEL"):
             self.problem.setText("环境变量优先于已保存的连接。")
             self.problem.show()

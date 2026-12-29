@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QScrollArea,
     QSizePolicy,
-    QTextBrowser,
+    QTextEdit,
 )
 
 from .style import button, clip, label, mark, pane, row
@@ -20,17 +20,16 @@ from .style import button, clip, label, mark, pane, row
 ALIGN = Qt.AlignmentFlag
 
 
-class RichText(QTextBrowser):
+class RichText(QTextEdit):
     def __init__(self):
         super().__init__()
-        self.setOpenExternalLinks(False)
-        self.setOpenLinks(False)
+        self.setAcceptRichText(False)
         self.setReadOnly(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setStyleSheet("QTextBrowser{font-size:15px;color:#e9e9eb;}")
+        self.setStyleSheet("QTextEdit{font-size:15px;color:#e9e9eb;}")
         self.document().setDocumentMargin(2)
         self.document().documentLayout().documentSizeChanged.connect(self.fit)
         self.setMinimumWidth(1)
@@ -45,10 +44,8 @@ class RichText(QTextBrowser):
 
     def show_text(self, text, *, markdown=False):
         if markdown:
-            features = QTextDocument.MarkdownFeature.MarkdownDialectGitHub
-            no_html = getattr(QTextDocument.MarkdownFeature, "MarkdownNoHTML", None)
-            if no_html is not None:
-                features |= no_html
+            flags = QTextDocument.MarkdownFeature
+            features = flags.MarkdownDialectGitHub | flags.MarkdownNoHTML
             data = re.sub(r"!\[([^\]\n]*)\]\([^)\n]*\)", r"[图片 \1]", text)
             self.document().setMarkdown(data, features)
         else:
