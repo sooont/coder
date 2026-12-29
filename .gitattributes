@@ -3,3 +3,5 @@
 *.ps1 text eol=crlf
 *.ico binary
 *.png binary
+# PyInstaller executes this build recipe as Python.
+pack/Coder.spec linguist-language=Python

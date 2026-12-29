@@ -15,6 +15,18 @@ The Windows installer defaults to `%LOCALAPPDATA%\Programs\Coder`. Keep the port
 
 Windows packages do not have an Authenticode publisher signature. The macOS app uses ad hoc signing without Apple notarization. System policies may block these downloads. If the package cannot be opened, the Python installation below is available.
 
+### Upgrading an existing Windows workspace
+
+The installer creates one Coder shortcut in the Start menu and an optional desktop shortcut. It leaves existing Python environments, browser launchers and shell commands alone. Open PowerShell to check which program will run.
+
+```powershell
+Get-Command coder -All -ErrorAction SilentlyContinue
+& "$env:LOCALAPPDATA\Programs\Coder\coder-cli.exe" --version
+& "$env:LOCALAPPDATA\Programs\Coder\coder-cli.exe" doctor
+```
+
+If an old shortcut still opens the browser, check its target against `%LOCALAPPDATA%\Programs\Coder\Coder.exe`. Retire obsolete launchers only after checking that the new version sees the intended connection and project. Keep the [user data directory](architecture.md#local-data) when changing installations. It contains conversations, settings and protected ranges.
+
 ## Python package
 
 Python 3.11+ is required. Create and activate a virtual environment. For the wheel, download it from the same release and run `python -m pip install ./coder_workbench-0.10.0-py3-none-any.whl`.
