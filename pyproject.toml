@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "coder-workbench"
-version = "0.10.0"
+version = "0.11.0"
 description = "A native coding assistant for precise, human-directed changes in one conversation"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -14,7 +14,7 @@ dependencies = [
   "psutil>=6,<8",
   "pypdf>=5,<8",
   "httpx>=0.28,<1",
-  "PySide6-Essentials>=6.8,<6.12",
+  "prompt-toolkit>=3.0.50,<4",
   "Pygments>=2.18,<3",
   "tree-sitter>=0.25,<0.27",
   "tree-sitter-python>=0.23,<0.26",
@@ -27,7 +27,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "pytest-qt>=4", "ruff>=0.11"]
+desktop = ["PySide6-Essentials>=6.8,<6.12"]
+test = ["pytest>=8", "pytest-qt>=4", "ruff>=0.11", "PySide6-Essentials>=6.8,<6.12"]
 native = ["ziglang==0.14.1"]
 
 [project.scripts]
@@ -35,7 +36,7 @@ coder = "coder.cli:main"
 coder-py = "coder.cli:main"
 
 [project.gui-scripts]
-coder-desktop = "coder.gui:launch"
+coder-desktop = "coder.cli:desktop"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/coder"]

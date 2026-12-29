@@ -12,12 +12,12 @@ Coder is a native desktop and terminal assistant for developers who want to driv
 
 ## Download
 
-| System | Installer | Portable |
-| --- | --- | --- |
-| Windows x64 | [Setup.exe](https://github.com/sooont/coder/releases/latest/download/Coder-Windows-x64-Setup.exe) | [ZIP](https://github.com/sooont/coder/releases/latest/download/Coder-Windows-x64.zip) |
-| Linux x64 | [Debian package](https://github.com/sooont/coder/releases/latest/download/Coder-Linux-x64.deb) | [tar.gz](https://github.com/sooont/coder/releases/latest/download/Coder-Linux-x64.tar.gz) |
-| macOS on Apple silicon | [DMG · arm64](https://github.com/sooont/coder/releases/latest/download/Coder-macOS-arm64.dmg) | |
-| macOS on Intel | [DMG · x64](https://github.com/sooont/coder/releases/latest/download/Coder-macOS-x64.dmg) | |
+| System | Installer | Portable | Standalone CLI |
+| --- | --- | --- | --- |
+| Windows x64 | [Setup.exe](https://github.com/sooont/coder/releases/latest/download/Coder-Windows-x64-Setup.exe) | [ZIP](https://github.com/sooont/coder/releases/latest/download/Coder-Windows-x64.zip) | [CLI](https://github.com/sooont/coder/releases/latest/download/Coder-CLI-Windows-x64.exe) |
+| Linux x64 | [Debian package](https://github.com/sooont/coder/releases/latest/download/Coder-Linux-x64.deb) | [tar.gz](https://github.com/sooont/coder/releases/latest/download/Coder-Linux-x64.tar.gz) | [CLI](https://github.com/sooont/coder/releases/latest/download/Coder-CLI-Linux-x64) |
+| macOS on Apple silicon | [DMG · arm64](https://github.com/sooont/coder/releases/latest/download/Coder-macOS-arm64.dmg) | | [CLI](https://github.com/sooont/coder/releases/latest/download/Coder-CLI-macOS-arm64) |
+| macOS on Intel | [DMG · x64](https://github.com/sooont/coder/releases/latest/download/Coder-macOS-x64.dmg) | | [CLI](https://github.com/sooont/coder/releases/latest/download/Coder-CLI-macOS-x64) |
 
 [SHA-256 checksums](https://github.com/sooont/coder/releases/latest/download/SHA256SUMS.txt) · [All releases and Python wheels](https://github.com/sooont/coder/releases)
 
@@ -31,6 +31,24 @@ Desktop downloads bundle Python, Qt Widgets and the C/C++ accelerators. No JVM, 
 4. Type normally. For example, ask to rename `result` in `reader.py`, then change your mind and say `还是叫 ready_ids`. The highlighted draft follows the conversation. `Ctrl+S` previews the diff. Only `确认写入` saves the draft.
 
 Use Command for Ctrl shortcuts on macOS. On Windows, custom API keys are encrypted for the current user. On Linux and macOS, a key entered in the desktop is kept only for that process. For environment-based setup use `CODER_API_URL`, `CODER_MODEL` and `CODER_API_KEY`. Keep keys out of the repository.
+
+## Terminal
+
+The desktop includes a CLI. For terminal-only use, download a standalone CLI above, rename it to `coder` (`coder.exe` on Windows) and put it on your PATH. On Linux and macOS, run `chmod +x coder`. It includes Python and native acceleration and runs without Qt. Run `coder setup` to connect a model.
+
+```sh
+coder
+coder -C ./project --repo
+coder "Where is the command parser?"
+coder resume --last
+coder exec --repo "How many Python files are there?"
+```
+
+Type normally or use `/` to see commands. `@` finds files, `Tab` completes a selection and `Alt+Enter` inserts a newline. Try `/edit src/reader.py:1-3 rename result to pending`, then refine the same draft. `Ctrl+S` or `/apply` shows the diff and asks before saving. `/undo` steps back within the draft. `/discard` drops it. See [terminal usage](docs/cli.md) for permissions, file references and scripting.
+
+## Built-in updates
+
+Use `Ctrl+Alt+U` on the desktop, `/update` in the terminal conversation or `coder update` from your shell. `coder update --check` checks the stable version without downloading. Coder verifies each download against the SHA-256 from the GitHub release. The Windows installer can reopen the app and the standalone CLI can replace itself. See [other installation methods](docs/python.md#updates).
 
 ## Work locally
 

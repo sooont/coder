@@ -39,6 +39,28 @@ analysis = Analysis(
 )
 pyz = PYZ(analysis.pure)
 
+# The standalone terminal carries its own interpreter and deliberately excludes Qt.
+cli = Analysis(
+    [str(root / "pack/standalone.py")],
+    pathex=[str(root / "src")],
+    binaries=[(str(library), "coder")],
+    datas=[
+        (str(package / "resources/reader.py"), "coder/resources"),
+        (str(root / "LICENSE"), "licenses/Coder"),
+        (str(root / "THIRD_PARTY.md"), "licenses"),
+        (str(root / "build/notices"), "licenses/dependencies"),
+    ],
+    hiddenimports=["tree_sitter_" + g for g in ("python", "c", "cpp", "javascript", "typescript", "go", "rust")],
+    excludes=["coder.gui", "PySide6", "shiboken6", "ziglang", "pytest", "tkinter", "PIL"],
+)
+if any("pyside6" in entry[0].lower() or "qt6" in entry[0].lower() for entry in cli.binaries):
+    raise RuntimeError("Unexpected Qt library in the standalone command")
+standalone = EXE(
+    PYZ(cli.pure), cli.scripts, cli.binaries, cli.datas,
+    [("X utf8", None, "OPTION")], name="coder-standalone", console=True,
+    icon=icon if win else None, strip=False, upx=False,
+)
+
 def executable(name, console):
     return EXE(
         pyz, analysis.scripts, [("X utf8", None, "OPTION")],

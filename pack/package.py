@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 
 from freeze import PROJECT, ROOT
-from smoke import verify
+from smoke import standalone, verify
 
 OUTPUT = ROOT / "release"
 BUNDLE = ROOT / "dist/Coder"
@@ -24,6 +24,18 @@ APP_ID = "io.github.sooont.coder"
 
 def run(*args):
     subprocess.run(args, check=True, timeout=600)
+
+
+def package_cli(tmp: Path):
+    name = {
+        "win32": "Windows-x64.exe",
+        "linux": "Linux-x64",
+        "darwin": "macOS-arm64" if platform.machine() == "arm64" else "macOS-x64",
+    }[sys.platform]
+    source = ROOT / "dist" / ("coder-standalone.exe" if os.name == "nt" else "coder-standalone")
+    target = OUTPUT / ("Coder-CLI-" + name)
+    shutil.copy2(source, target)
+    standalone(target, tmp)
 
 
 def windows(tmp: Path, install: bool):
@@ -125,6 +137,7 @@ if __name__ == "__main__":
         parser.error("--install is reserved for a disposable GitHub-hosted runner")
     OUTPUT.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
+        package_cli(Path(work))
         if sys.platform == "darwin":
             macos(Path(work))
         elif platform.machine().lower() not in {"x86_64", "amd64"}:

@@ -16,6 +16,10 @@ with ZipFile(wheel) as archive:
         "coder/kernels/candidates.c",
         "coder/kernels/loops.cpp",
         "coder/gui/window.py",
+        "coder/gui/updater.py",
+        "coder/updates.py",
+        "coder/console.py",
+        "coder/terminal.py",
     }
     if not names.issuperset(required):
         raise RuntimeError(f"Missing wheel resources: {required - names}")

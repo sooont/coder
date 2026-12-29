@@ -130,6 +130,7 @@ class Window(QMainWindow):
         self.side.addWidget(self.sessions, 1)
         self.side.addWidget(button("Coder 源码", self.open_source, "code", "nav"))
         self.side.addWidget(button("模型设置", self.configure_dialog, "settings", "nav"))
+        self.side.addWidget(button("检查更新", self.check_updates, "refresh", "nav", hint="Ctrl+Alt+U"))
         self.side.addWidget(line())
         modelbox, ml = pane(horizontal=True, gap=10, pad=(3, 3, 0, 3))
         ml.addWidget(mark("model", 22))
@@ -267,6 +268,7 @@ class Window(QMainWindow):
             ("Ctrl+Alt+B", self.toggle_right),
             ("Ctrl+E", self.start_write),
             ("Ctrl+K", self.commands),
+            ("Ctrl+Alt+U", self.check_updates),
             ("Escape", self.escape),
             ("Ctrl+,", self.configure_dialog),
         ):
@@ -342,8 +344,14 @@ class Window(QMainWindow):
                 ("编辑选区    Ctrl+E", self.start_write),
                 ("查看热点", self.focus),
                 ("模型设置    Ctrl+,", self.configure_dialog),
+                ("检查更新    Ctrl+Alt+U", self.check_updates),
             ],
         )
+
+    def check_updates(self):
+        from .updater import check_updates
+
+        check_updates(self)
 
     def configure(self):
         try:
@@ -654,8 +662,10 @@ class Window(QMainWindow):
         else:
             self.notice_timeout.start()
         self.notice_bar.show()
+        return title
 
     def dismiss_notice(self):
+        self.jobs.stop("update")
         if self.approval:
             self.answer_approval(False)
             return
@@ -862,7 +872,7 @@ class Window(QMainWindow):
 
     def input_changed(self):
         self.when_ready = ""
-        if not self.approval:
+        if not self.approval and "update" not in self.jobs.current:
             self.notice_bar.hide()
         self.show_context()
 

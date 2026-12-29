@@ -8,12 +8,12 @@ Coder 是给程序员用的原生桌面和命令行助手。一个聊天框里�
 
 ## 下载
 
-| 系统 | 安装包 | 便携版 |
-| --- | --- | --- |
-| Windows x64 | [下载安装程序](https://github.com/sooont/coder/releases/latest/download/Coder-Windows-x64-Setup.exe) | [ZIP](https://github.com/sooont/coder/releases/latest/download/Coder-Windows-x64.zip) |
-| Linux x64 | [DEB](https://github.com/sooont/coder/releases/latest/download/Coder-Linux-x64.deb) | [tar.gz](https://github.com/sooont/coder/releases/latest/download/Coder-Linux-x64.tar.gz) |
-| macOS Apple 芯片 | [DMG · arm64](https://github.com/sooont/coder/releases/latest/download/Coder-macOS-arm64.dmg) | |
-| macOS Intel 芯片 | [DMG · x64](https://github.com/sooont/coder/releases/latest/download/Coder-macOS-x64.dmg) | |
+| 系统 | 安装包 | 便携版 | 独立 CLI |
+| --- | --- | --- | --- |
+| Windows x64 | [下载安装程序](https://github.com/sooont/coder/releases/latest/download/Coder-Windows-x64-Setup.exe) | [ZIP](https://github.com/sooont/coder/releases/latest/download/Coder-Windows-x64.zip) | [CLI](https://github.com/sooont/coder/releases/latest/download/Coder-CLI-Windows-x64.exe) |
+| Linux x64 | [DEB](https://github.com/sooont/coder/releases/latest/download/Coder-Linux-x64.deb) | [tar.gz](https://github.com/sooont/coder/releases/latest/download/Coder-Linux-x64.tar.gz) | [CLI](https://github.com/sooont/coder/releases/latest/download/Coder-CLI-Linux-x64) |
+| macOS Apple 芯片 | [DMG · arm64](https://github.com/sooont/coder/releases/latest/download/Coder-macOS-arm64.dmg) | | [CLI](https://github.com/sooont/coder/releases/latest/download/Coder-CLI-macOS-arm64) |
+| macOS Intel 芯片 | [DMG · x64](https://github.com/sooont/coder/releases/latest/download/Coder-macOS-x64.dmg) | | [CLI](https://github.com/sooont/coder/releases/latest/download/Coder-CLI-macOS-x64) |
 
 [SHA-256 校验值](https://github.com/sooont/coder/releases/latest/download/SHA256SUMS.txt) · [历史版本和 Python wheel](https://github.com/sooont/coder/releases)
 
@@ -27,6 +27,34 @@ Coder 是给程序员用的原生桌面和命令行助手。一个聊天框里�
 4. 输入「把 reader.py 里的 result 改成 pending」，接着说「还是叫 ready_ids」。右侧预览会跟着变化。按 `Ctrl+S` 看差异，点「确认写入」才会把草稿写进源文件。
 
 Windows 使用当前账户加密自定义密钥。Linux 和 macOS 在本次运行中保留输入的密钥。也可以使用 `CODER_API_URL`、`CODER_MODEL` 和 `CODER_API_KEY` 环境变量。模型地址与模型名同时设置后会优先于界面配置。
+
+## 在终端工作
+
+桌面版已带命令行。只用终端时，可以下载上表的独立 CLI，改名为 `coder`（Windows 为 `coder.exe`），放入 PATH 中的个人目录。Linux 和 macOS 需要 `chmod +x coder`。独立版自带 Python 和原生加速模块，无需 Qt。首次连接可运行 `coder setup`。
+
+```sh
+coder
+coder -C ./project --repo
+coder "这个项目里哪些函数有重复计算？"
+coder resume --last
+coder exec --repo "有多少个 Python 文件？"
+```
+
+在同一行直接说话。输入 `/` 看命令，`@` 找文件，`Tab` 补全，`Alt+Enter` 换行。`/permissions repo` 允许本次会话按需检索本机仓库，`/permissions full` 再开放通用工具。切换回 `plain` 可只发送问题和本次对话历史。
+
+可以直接说「把 `@src/reader.py:1-3` 里的 `result` 改成 `pending`」，也可以先用 `/edit` 选定行，再随时改口。
+
+```text
+/edit src/reader.py:1-3 把 result 改成 pending
+还是叫 ready_ids
+/diff
+```
+
+按 `Ctrl+S` 或输入 `/apply` 预览，输入 `y` 才写入。`/undo` 撤回一步草稿，`/discard` 放弃整份草稿。恢复会话只恢复聊天记录。用 `@src/reader.py:1-3` 可以只引用一小段代码。详见[终端操作](docs/cli.md)。
+
+## 内置更新
+
+按 `Ctrl+Alt+U` 或在 `Ctrl+K` 菜单里选「检查更新」。在终端运行 `coder update` 或在对话里输入 `/update`。只想看版本用 `coder update --check`。更新由你发起，下载后核对 GitHub 发布的 SHA-256。Windows 安装版可更新并重启，独立 CLI 会替换自身。其他安装方式和系统确认步骤见[更新说明](docs/python.md#updates)。
 
 ## 快捷键
 

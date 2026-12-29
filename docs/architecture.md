@@ -5,7 +5,8 @@ The desktop and CLI share the Python package in `src/coder`. The desktop constru
 | Responsibility | Main implementation |
 | --- | --- |
 | Desktop, keyboard and draft state | `gui/window.py`, `gui/editor.py`, `gui/draft.py` |
-| Terminal commands | `cli.py` |
+| Shell arguments, conversation loop and interactive prompt | `cli.py`, `console.py`, `terminal.py` |
+| Release checks, digest verification and installer handoff | `updates.py`, `gui/updater.py` |
 | Conversation, model transport and context | `chat.py`, `model.py`, `profiles.py`, `agent.py` |
 | Project reads and source inventory | `workspace.py`, `repository.py`, `remote.py` |
 | Source edits and protected ranges | `editing.py`, `guards.py` |
@@ -13,6 +14,8 @@ The desktop and CLI share the Python package in `src/coder`. The desktop constru
 | Symbol extraction and ranking | `symbols.py`, `focus.py`, `accelerator.py`, `kernels/` |
 
 ## What leaves the computer
+
+When the user checks for updates, Coder contacts the public GitHub release API using a separate client. Download requests are restricted to the matching release URL and GitHub release asset hosts. These requests include the running version and omit model credentials, conversations and project paths.
 
 The model endpoint receives the conversation and any context enabled for the request. The scope control distinguishes plain chat, a reference, a directory summary, repository retrieval and full tool access. An outline supplies names, while repository retrieval can read source inside nested directories. Terminal output, selected document content and retrieved text can reach the model during a tool-enabled conversation. Network tools may contact other services.
 

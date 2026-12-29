@@ -71,10 +71,15 @@ class Context:
     full: bool = False
     attachment: Path | None = None
     samples: Samples | None = None
+    extra: tuple[Source, ...] = ()
 
     def verify(self, project: Project):
         if self.origin:
             require(project.origin == self.origin, "项目已切换，请重新引用。")
+        for reference in self.extra:
+            require(
+                project.read(reference.rel).version == reference.version, "引用文件已变化，请重新选择。"
+            )
         if self.source:
             owner = Local(self.attachment.parent) if self.attachment else project
             require(

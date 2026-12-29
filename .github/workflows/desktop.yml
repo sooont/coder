@@ -116,5 +116,5 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           test -s "docs/releases/$version.md"
           gh release create "v$version" release/* --target "$GITHUB_SHA" \
-            --title "Coder $version · Native desktop" \
+            --title "Coder $version · Desktop and CLI" \
             --notes-file "docs/releases/$version.md" --latest

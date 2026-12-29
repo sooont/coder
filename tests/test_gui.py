@@ -4,7 +4,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractButton, QDialog, QPlainTextEdit
 
-from coder import chat
+from coder import chat, updates
 from coder.editing import Advice, Proposal, Selection
 from coder.gui.editor import Code, Composer
 from coder.gui.jobs import Jobs
@@ -37,6 +37,80 @@ def make_draft(window):
     assert len([w for w in window.findChildren(QPlainTextEdit) if not w.isReadOnly()]) == 1
     assert not any(d.isVisible() for d in window.findChildren(QDialog))
     return window.draft
+
+
+def update_action(window, title):
+    return next(
+        b
+        for b in window.notice_bar.findChildren(QAbstractButton)
+        if b.isVisible() and b.text() == title
+    )
+
+
+@pytest.fixture
+def update_offer(window, monkeypatch, qtbot):
+    release = updates.Release("99.1.0", "release notes", "Coder-Windows-x64-Setup.exe", 1024)
+    monkeypatch.setattr(updates, "check", lambda _stop: release)
+    window.check_updates()
+    qtbot.waitUntil(lambda: "update" not in window.jobs.current)
+    return release
+
+
+def test_update_offer_can_be_dismissed_in_composer(window, update_offer, monkeypatch):
+    monkeypatch.setattr(updates, "download", lambda *_: pytest.fail("unexpected download"))
+    update_action(window, "稍后").click()
+    assert not window.notice_bar.isVisible()
+    assert not any(d.isVisible() for d in window.findChildren(QDialog))
+
+
+def test_update_rejects_unsent_text(window, update_offer, monkeypatch, qtbot):
+    window.fill("do not lose this")
+    window.check_updates()
+    qtbot.waitUntil(lambda: "update" not in window.jobs.current)
+    monkeypatch.setattr(updates, "download", lambda *_: pytest.fail("unexpected download"))
+    update_action(window, "更新并重启").click()
+    assert window.input.raw() == "do not lose this" and "update" not in window.jobs.current
+
+
+@pytest.mark.parametrize("result", ["install", "cancel", "typing"])
+def test_update_rechecks_busy_state_at_handoff(window, qtbot, monkeypatch, update_offer, result):
+    started, finish, done = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+
+    def download(release, stop, progress):
+        started.set()
+        progress(25)
+        finish.wait(3)
+        done.set()
+        return "checked"
+
+    def install(release, path, *, reopen):
+        calls.append((release, path, reopen))
+
+    monkeypatch.setattr(updates, "download", download)
+    monkeypatch.setattr(updates, "install", install)
+    update_action(window, "更新并重启").click()
+    qtbot.waitUntil(started.is_set)
+    qtbot.waitUntil(
+        lambda: any(
+            b.isVisible() and b.text() == "取消下载"
+            for b in window.notice_bar.findChildren(QAbstractButton)
+        )
+    )
+    if result == "cancel":
+        update_action(window, "取消下载").click()
+    if result == "typing":
+        window.fill("new message")
+        assert update_action(window, "取消下载").isVisible()
+    finish.set()
+    qtbot.waitUntil(lambda: done.is_set() and "update" not in window.jobs.current)
+    if result == "install":
+        assert calls == [(update_offer, "checked", True)]
+        assert not window.isVisible()
+    else:
+        assert calls == [] and window.isVisible()
+        if result == "typing":
+            assert window.input.raw() == "new message"
 
 
 def offer(draft):

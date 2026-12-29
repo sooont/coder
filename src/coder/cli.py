@@ -15,21 +15,26 @@ from . import __version__, chat, repository
 from .config import CoderError, require, save_settings, settings, source_root
 from .editing import Selection
 from .history import History
-from .intent import file_hint, navigate, source_question
+from .intent import file_hint
 from .profiles import MODES, WINDOWS_VAULT, connection, existing_profile, save_custom
 from .remote import Remote, site_for, sites
 from .workspace import Local, Project
 
 
 def parser():
-    root = argparse.ArgumentParser(prog="coder", description="Coder · Python 原生代码工作台")
-    root.add_argument("--version", action="version", version=__version__)
+    root = argparse.ArgumentParser(
+        prog="coder",
+        description='Coder · 在当前目录运行 coder 开始交互，或直接用 coder "你的问题"。',
+        epilog="coder -C 目录 --repo 允许检索仓库。coder resume --last 恢复会话。coder exec - 从管道读取问题。",
+    )
+    root.add_argument("-V", "--version", action="version", version=__version__)
     subs = root.add_subparsers(dest="command")
+    root.commands = subs.choices
 
     def cmd(name, help, project=True, remote=True, modes=False):
-        p = subs.add_parser(name, help=help, description=help)
+        p = subs.add_parser(name, help=help.replace("%", "%%"), description=help)
         if project:
-            p.add_argument("-p", "--project", help="本机项目目录，默认当前目录")
+            p.add_argument("-p", "--project", "-C", "--cd", help="本机项目目录，默认当前目录")
             if remote:
                 p.add_argument("--site", help="用户 remote.json 中的名称或别名")
                 p.add_argument("--folder", help="指定可选项目中的一个顶层目录")
@@ -58,6 +63,11 @@ def parser():
     )
     doctor = cmd("doctor", "检查连接和资源", False)
     doctor.add_argument("--probe", action="store_true", help="实际发一条短问题")
+    update = cmd("update", "检查并更新 Coder", False)
+    action = update.add_mutually_exclusive_group()
+    action.add_argument("--check", action="store_true", help="只检查版本，不下载")
+    action.add_argument("--download", action="store_true", help="只下载并核对安装包")
+    action.add_argument("-y", "--yes", action="store_true", help="确认升级到最新正式版")
     cmd("source", "显示已注册的源码路径", False)
     status = cmd("status", "查看本机或已配置机器的运行状态", False)
     target = status.add_mutually_exclusive_group()
@@ -87,12 +97,25 @@ def parser():
     focus.add_argument("--profile", type=Path, help="JSON 或 CSV 行采样")
     focus.add_argument("--stored", action="store_true", help="读取旧版实测报告并校验入选文件")
     focus.add_argument("--json", action="store_true")
-    for name, help in [("ask", "讨论具体问题"), ("chat", "连续对话")]:
+    for name, help in [
+        ("ask", "讨论具体问题"),
+        ("exec", "非交互执行一次"),
+        ("chat", "交互终端"),
+        ("resume", "恢复当前项目的会话"),
+    ]:
         p = cmd(name, help, modes=True)
-        if name == "ask":
-            p.add_argument("question", nargs="+")
+        if name == "resume":
+            choose = p.add_mutually_exclusive_group()
+            choose.add_argument("thread", nargs="?", help="会话 ID")
+            choose.add_argument("--last", dest="latest", action="store_true", help="继续最近的会话")
         else:
-            p.add_argument("--last", action="store_true", help="打开最近的本机项目")
+            p.add_argument(
+                "question",
+                nargs="+" if name == "ask" else "*",
+                help="初始消息，exec 可用 - 读取标准输入" if name == "exec" else "消息",
+            )
+            if name == "chat":
+                p.add_argument("--last", action="store_true", help="打开最近的本机项目")
         p.add_argument("--session", default="")
         p.add_argument("--profile", type=Path, help="导入 JSON 或 CSV 采样，用仓库工具核对热点")
         group = p.add_mutually_exclusive_group()
@@ -139,10 +162,12 @@ def get_project(args) -> Project:
 
 
 def _context(args, project, profile, question):
+    if chat.no_read(question):
+        return chat.Context()
     if args.ref:
         sel = selection(project, args.ref)
         return chat.reference(sel.source, sel.first, sel.last)
-    if args.plain or chat.no_read(question):
+    if args.plain:
         return chat.Context()
     if args.outline:
         return chat.outline(project, project.tree())
@@ -179,85 +204,12 @@ def _context(args, project, profile, question):
 
 
 def _confirm(request):
-    print(f"\n{request.title}\n{request.preview}", file=sys.stderr)
-    if not sys.stdin.isatty():
+    from .terminal import clean
+
+    print(clean(f"\n{request.title}\n{request.preview}"), file=sys.stderr)
+    if not sys.stdin or not sys.stdin.isatty() or not sys.stderr.isatty():
         return False
-    return input(request.accept + "？ [y/N] ").strip().lower() in {"y", "yes", "是"}
-
-
-def _discussion(args, project, profile, history):
-    session = args.session
-    while True:
-        if args.command == "chat":
-            try:
-                q = input(f"{project.label} › ").strip()
-            except EOFError:
-                return
-            if q in ("/exit", "/quit"):
-                return
-            if not q:
-                continue
-            if q == "/new":
-                session = ""
-                continue
-            if q == "/source":
-                print(source_root() or "请配置 CODER_SOURCE")
-                continue
-            if q.startswith("/ref "):
-                args.ref = q[5:].strip()
-                print("下一轮引用", args.ref)
-                continue
-            from .tasks import status_request
-
-            nav = (
-                None
-                if status_request(q) and (args.full or repository.full_access(project, profile))
-                else navigate(q, sites())
-            )
-            if nav:
-                print("可切换到 " + "、".join(x.name for x in nav.choices))
-                chosen = input("输入连接名称，直接回车保留原话讨论 › ").strip()
-                if site := next((s for s in nav.choices if chosen == s.name), None):
-                    folder = ""
-                    if site.choose:
-                        names = site.projects()
-                        print("\n".join(names))
-                        folder = input("项目目录 › ").strip()
-                        require(folder in names, "请选择列出的项目。")
-                    project, session, args.ref = Remote(site, folder), "", None
-                    args.full = args.repo = False
-                    args.profile = args.samples = None
-                    if nav.remainder:
-                        print("待讨论", nav.remainder)
-                    continue
-        else:
-            q = " ".join(args.question)
-        if not args.plain and source_question(q) == "location" and source_root():
-            print(source_root())
-        else:
-            context = _context(args, project, profile, q)
-            turns = history.load(project.origin, profile.binding, session)
-            if context.label:
-                print(f"本轮资料 · {context.label}", file=sys.stderr)
-            turn = chat.ask(
-                project,
-                profile,
-                q,
-                context,
-                turns,
-                args.mode,
-                on_chunk=lambda s: print(s, end="", flush=True),
-                progress=lambda s: print(s, file=sys.stderr),
-                confirm=_confirm,
-            )
-            print()
-            if turn.urls:
-                print("网页来源", *turn.urls, sep="\n", file=sys.stderr)
-            session = history.add(project.origin, profile.binding, session, turn)
-            print(f"会话 {session}", file=sys.stderr)
-        if args.command == "ask":
-            return
-        args.ref = None
+    return input(clean(request.accept) + "？ [y/N] ").strip().casefold() in {"y", "yes", "是"}
 
 
 def _focus(project, args):
@@ -316,6 +268,10 @@ def _status(args):
 
 def run(args):
     cmd = args.command
+    if cmd == "update":
+        from .updates import update_cli
+
+        return update_cli(args)
     if cmd == "status":
         return _status(args)
     if cmd == "setup":
@@ -373,9 +329,7 @@ def run(args):
         print("\n".join(site_for(args.site).projects()))
         return
     if cmd in ("gui", "write"):
-        from .gui import launch
-
-        return launch(args)
+        return desktop(args)
     project = get_project(args)
     if cmd == "ls":
         page = project.tree(args.path)
@@ -401,6 +355,10 @@ def run(args):
             print(f"本机标点补齐 · {hint.span}\n{hint.after}")
             return
     profile = connection()
+    if cmd in ("chat", "resume", "ask", "exec"):
+        from .console import Conversation
+
+        return Conversation(args, project, profile).run()
     require(profile or cmd == "suggest", "请在桌面版模型设置中配置连接，或运行 coder setup。")
     if cmd in ("suggest", "complete"):
         if cmd == "suggest":
@@ -419,11 +377,24 @@ def run(args):
         for s in history.sessions(project.origin, profile.binding):
             print(s.id, s.title)
         return
-    return _discussion(args, project, profile, history)
+
+
+def desktop(args=None):
+    try:
+        from .gui import launch
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"PySide6", "coder.gui"}:
+            raise
+        print("当前是独立 CLI。请安装 Coder 桌面版或 coder-workbench[desktop]。", file=sys.stderr)
+        return 1
+    return launch(args)
 
 
 def main(argv=None):
     p = parser()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] not in p.commands and argv[0] not in {"-V", "--version", "-h", "--help"}:
+        argv.insert(0, "chat")
     args = p.parse_args(argv)
     if not args.command:
         if not sys.stdin or not sys.stdin.isatty():
@@ -431,10 +402,15 @@ def main(argv=None):
             return 0
         args = p.parse_args(["chat"])
     try:
+        if args.command == "exec" and args.question in ([], ["-"]):
+            require(sys.stdin and not sys.stdin.isatty(), "请提供问题或通过管道输入。")
+            text = sys.stdin.read(131073)
+            require(text.strip() and len(text) <= 131072, "标准输入不能为空或超过 128 Ki 个字符。")
+            args.question = [text.rstrip("\r\n")]
         return run(args) or 0
     except (CoderError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         print("已停止。", file=sys.stderr)
         return 130

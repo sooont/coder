@@ -354,7 +354,7 @@ class Preview:
         )
 
     def write(self, project: Local) -> Source:
-        """The only write entry point, invoked by the explicit confirmation button."""
+        """Apply a reviewed selection after explicit desktop or terminal confirmation."""
         require(isinstance(project, Local), READ_ONLY)
         self.selection.verify(project)
         before = self.selection.source

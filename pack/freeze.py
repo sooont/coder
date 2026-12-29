@@ -20,7 +20,7 @@ def notices():
     from packaging.requirements import Requirement
 
     dest = ROOT / "build/notices"
-    todo = [*PROJECT["dependencies"], "pyinstaller"]
+    todo = [*PROJECT["dependencies"], *PROJECT["optional-dependencies"]["desktop"], "pyinstaller"]
     seen = set()
     while todo:
         dep = Requirement(todo.pop())

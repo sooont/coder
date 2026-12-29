@@ -27,9 +27,28 @@ Get-Command coder -All -ErrorAction SilentlyContinue
 
 If an old shortcut still opens the browser, check its target against `%LOCALAPPDATA%\Programs\Coder\Coder.exe`. Retire obsolete launchers only after checking that the new version sees the intended connection and project. Keep the [user data directory](architecture.md#local-data) when changing installations. It contains conversations, settings and protected ranges.
 
+## Standalone terminal
+
+The four `Coder-CLI-…` files in the release are standalone executables for Windows x64, Linux x64, macOS arm64 and macOS x64. Choose the one matching your system. Verify its SHA-256 before running it. You can rename it to `coder` (`coder.exe` on Windows). Put it in a user-writable folder on your PATH, checking for existing commands first. On Linux and macOS grant execute permission with `chmod +x coder`. The standalone terminal does not include Qt. Keep your existing desktop CLI if you already use the desktop package. See [terminal usage](cli.md).
+
+## Updates
+
+Checks run on request. Use `Ctrl+Alt+U` in the desktop, the `检查更新` menu item, `/update` in a terminal session, or `coder update` at a shell prompt. `coder update --check` reads only the latest stable release metadata. `coder update --download` downloads and verifies the matching asset without opening it. `coder update --yes` skips the CLI confirmation. Close other sessions before upgrading.
+
+| Installation | After confirmation and SHA-256 verification |
+| --- | --- |
+| Windows Setup | The installer waits for the calling process to exit. A desktop-initiated upgrade reopens Coder. |
+| Standalone CLI | Replaces the current executable in its directory. Start it again for the new version. |
+| macOS desktop | Opens the DMG. Quit the old app and drag the new version to Applications. |
+| Debian desktop | Opens the package manager on graphical systems. For a headless shell, install the verified file with the system package manager. |
+| ZIP or tar.gz | Shows the downloaded path. Exit the old app and unpack the verified directory. |
+| Python package | Prints the path and a pip command. Use your active environment. For an editable checkout, update the source and reinstall the desired extras instead. |
+
+The updater reads `sooont/coder` release metadata and downloads from GitHub over HTTPS. It checks the tag, asset name, size and SHA-256, and skips prereleases and downgrades. The digest comes from the same GitHub release and provides no independent publisher signature. Model credentials and workspace files are excluded from update requests. Downloaded packages are kept in `updates` under [local data](architecture.md#local-data).
+
 ## Python package
 
-Python 3.11+ is required. Create and activate a virtual environment. For the wheel, download it from the same release and run `python -m pip install ./coder_workbench-0.10.0-py3-none-any.whl`.
+Python 3.11+ is required. Create and activate a virtual environment. For the wheel, download it from the same release and run `python -m pip install ./coder_workbench-0.11.0-py3-none-any.whl`. This installs the terminal dependencies. To include the native desktop, use `python -m pip install "./coder_workbench-0.11.0-py3-none-any.whl[desktop]"`.
 
 For source development, start at the repository root.
 
@@ -40,7 +59,7 @@ python -m coder gui -p .
 python -m coder stats --lines
 ```
 
-`coder` and `coder-py` start the CLI. `coder-desktop` starts the Qt desktop. On Windows, `.\Install-Python.ps1` is an optional per-user source installer. It installs a separate environment, registers the source folder and can create shortcuts. Use `-PythonOnly` to skip kernel compilation or `-SkipShortcuts` to leave shortcuts unchanged.
+`coder` and `coder-py` start the CLI. With the desktop extra, `coder-desktop` starts the Qt desktop. On Windows, `.\Install-Python.ps1` is an optional per-user source installer. It installs a separate environment, registers the source folder and can create shortcuts. Use `-PythonOnly` to skip kernel compilation or `-SkipShortcuts` to leave shortcuts unchanged.
 
 ## Model setup
 

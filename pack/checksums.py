@@ -14,6 +14,10 @@ expected = {
     "Coder-Linux-x64.tar.gz",
     "Coder-macOS-arm64.dmg",
     "Coder-macOS-x64.dmg",
+    "Coder-CLI-Windows-x64.exe",
+    "Coder-CLI-Linux-x64",
+    "Coder-CLI-macOS-x64",
+    "Coder-CLI-macOS-arm64",
     f"coder_workbench-{PROJECT['version']}-py3-none-any.whl",
 }
 found = {path.name for path in folder.iterdir()}

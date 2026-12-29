@@ -1,6 +1,6 @@
 # Third-party software
 
-Coder's own code is under the [MIT license](LICENSE). The desktop distributions include separately licensed software. Installed package versions and notices are collected from the build environment under `licenses/dependencies` inside the package resources. The Python runtime's terms are included in `Python-LICENSE.txt`.
+Coder's own code is under the [MIT license](LICENSE). Desktop and standalone CLI distributions include separately licensed software. Installed package versions and notices are collected from the build environment under `licenses/dependencies` inside the package resources. The Python runtime's terms are included in `Python-LICENSE.txt`.
 
 ## Qt
 
@@ -12,6 +12,7 @@ Corresponding upstream sources are available from the [Qt source archive](https:
 
 - [CPython](https://www.python.org/downloads/source/) provides the runtime and standard library.
 - [Tree-sitter](https://github.com/tree-sitter/tree-sitter) and its Python, C, C++, JavaScript, TypeScript, Go and Rust grammars provide syntax parsing.
+- [prompt_toolkit](https://github.com/prompt-toolkit/python-prompt-toolkit) and [wcwidth](https://github.com/jquast/wcwidth) provide terminal editing, completion menus and character widths.
 - [Pygments](https://pygments.org/) supplies source highlighting.
 - [HTTPX](https://www.python-httpx.org/) and its dependencies handle model and network requests.
 - [psutil](https://github.com/giampaolo/psutil), [defusedxml](https://github.com/tiran/defusedxml) and [pypdf](https://github.com/py-pdf/pypdf) support system reporting and document reading.

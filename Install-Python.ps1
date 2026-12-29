@@ -33,7 +33,7 @@ if (!(Test-Path -LiteralPath $PythonExe)) {
         Invoke-CoderTool $Python @('-I','-m','venv',$EnvironmentPath)
     }
 }
-$Spec = if ($PythonOnly) { $SourceRoot } else { "$SourceRoot[native]" }
+$Spec = if ($PythonOnly) { "$SourceRoot[desktop]" } else { "$SourceRoot[native,desktop]" }
 if ($UvCommand) {
     Invoke-CoderTool $UvCommand.Source @('pip','install','--python',$PythonExe,'--reinstall-package','coder-workbench',$Spec)
 } else {
