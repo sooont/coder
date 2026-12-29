@@ -38,7 +38,7 @@ Checks run on request. Use `Ctrl+Alt+U` in the desktop, the `检查更新` menu 
 | Installation | After confirmation and SHA-256 verification |
 | --- | --- |
 | Windows Setup | The installer waits for the calling process to exit. A desktop-initiated upgrade reopens Coder. |
-| Standalone CLI | Replaces the current executable in its directory. Start it again for the new version. |
+| Standalone CLI | Replaces the current executable in its directory. Start it again for the new version. If Windows held the previous executable open, the next launch checks its digest before removing that copy. |
 | macOS desktop | Opens the DMG. Quit the old app and drag the new version to Applications. |
 | Debian desktop | Opens the package manager on graphical systems. For a headless shell, install the verified file with the system package manager. |
 | ZIP or tar.gz | Shows the downloaded path. Exit the old app and unpack the verified directory. |

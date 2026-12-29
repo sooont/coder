@@ -209,6 +209,28 @@ def test_install_windows_only_after_verification(tmp_path, monkeypatch):
     assert not options.get("shell") and options["cwd"] == tmp_path
 
 
+def test_retired_executable_cleanup_is_scoped_and_checks_its_contents(tmp_path, monkeypatch):
+    target = tmp_path / "coder.exe"
+    target.write_bytes(b"installed")
+    monkeypatch.setattr(sys, "executable", str(target))
+    directory = tmp_path / ".coder-upgrade-test_213"
+    directory.mkdir()
+    old = directory / "previous.exe"
+    old.write_bytes(BODY)
+    keep = directory / "mine.txt"
+    keep.write_bytes(b"keep me")
+    receipt = updates._receipt(target.resolve())
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    for invalid in ["../elsewhere\n" + DIGEST, directory.name + "\n" + "0" * 64]:
+        receipt.write_text(invalid, encoding="ascii")
+        updates.cleanup_cli()
+        assert old.read_bytes() == BODY
+    receipt.write_text(directory.name + "\n" + DIGEST, encoding="ascii")
+    updates.cleanup_cli()
+    assert not old.exists() and not receipt.exists()
+    assert keep.read_bytes() == b"keep me" and target.read_bytes() == b"installed"
+
+
 def test_windows_installer_leaves_a_second_running_session_alone(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

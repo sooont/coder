@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,7 +20,7 @@ import httpx
 import psutil
 
 from . import __version__
-from .config import Cancelled, CoderError, require, state
+from .config import Cancelled, CoderError, digest, home, require, state
 
 REPO = "sooont/coder"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -233,6 +234,31 @@ def _verify(release: Release, path: Path):
         )
 
 
+def _receipt(target):
+    return home() / "native" / "updates" / ("retired-" + digest(str(target)) + ".txt")
+
+
+def cleanup_cli():
+    """Windows releases a mapped executable only once the previous process exits."""
+    target = Path(sys.executable).resolve()
+    receipt = _receipt(target)
+    with suppress(OSError, ValueError):
+        if not receipt.is_file() or receipt.stat().st_size > 128 or receipt.is_symlink():
+            return
+        folder, expected = receipt.read_text(encoding="ascii").splitlines()
+        if not re.fullmatch(r"\.coder-upgrade-[a-z0-9_]{8}", folder):
+            return
+        old = target.parent / folder / "previous.exe"
+        if old.resolve(strict=True) != old or not old.is_file():
+            return
+        with old.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                return
+        old.unlink()
+        receipt.unlink()
+        old.parent.rmdir()  # Only if empty. Never remove unrelated files.
+
+
 def _replace_cli(path: Path, release: Release) -> str:
     target = Path(sys.executable).resolve()
     require(target.is_file() and not target.is_symlink(), "无法定位当前 CLI。")
@@ -246,14 +272,19 @@ def _replace_cli(path: Path, release: Release) -> str:
         if os.name == "nt":
             # Windows may keep the running image mapped. Move it aside first.
             old = Path(tmp) / "previous.exe"
+            with target.open("rb") as stream:
+                previous = hashlib.file_digest(stream, "sha256").hexdigest()
             os.replace(target, old)
             try:
                 os.replace(new, target)
-            except OSError:
+            except BaseException:
                 os.replace(old, target)
                 raise
         else:
             os.replace(new, target)
+    if os.name == "nt" and old.is_file():
+        with suppress(OSError), _receipt(target).open("x", encoding="ascii") as receipt:
+            receipt.write(f"{old.parent.name}\n{previous}\n")
     return f"CLI 已更新到 {release.version}，下次启动生效。"
 
 
