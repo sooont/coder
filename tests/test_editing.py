@@ -83,6 +83,14 @@ def test_unstructured_reply_never_becomes_an_edit(payload):
     assert parse_advice(payload, "before", 1).proposal is None
 
 
+def test_readonly_example():
+    fence = "`" * 3
+    example = f"{fence}python\nprint('hello')\n{fence}"
+    result = parse_advice(example, "before", 1)
+    assert result.proposal is None
+    assert result.note == example
+
+
 def test_advice_only_receives_draft_and_question(project):
     sel = Selection(project.read("src/calc.py"), 2, 2)
     prompt = advice_messages(sel, "    return 0", "空列表？")
