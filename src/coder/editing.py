@@ -196,7 +196,17 @@ def _changed_lines(first: int, before: str, after: str) -> Proposal:
 def parse_advice(answer: str, draft: str, start: int) -> Advice:
     answer = answer.replace("\r\n", "\n").strip()
     require(answer and len(answer) <= 8000, "回复为空或过长，请缩小问题后重试。")
-    # Some models give the single fenced replacement first, then the explanation.
+    parts = answer.split("`" * 3)
+    if (
+        len(answer) <= 1400
+        and len(parts) == 3
+        and (not parts[0] or parts[0].endswith("\n"))
+        and (not parts[2] or parts[2].startswith("\n"))
+        and not parts[1].lower().startswith("suggestion")
+        and not CONTROL.search(answer)
+        and re.fullmatch(r"[A-Za-z0-9_.+#-]*\n\s*\S.*\n", parts[1], re.DOTALL)
+    ):
+        return Advice(answer)
     if answer.startswith("```suggestion ") and answer.count("```") == 2:
         block, closing, note_after = answer.rpartition("```")
         if note_after.startswith("\n") and note_after.strip():
